@@ -1,0 +1,73 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "Core/Analyzer.h"
+#include "Core/Engine.h"
+
+class VoiceSynthProcessor : public juce::AudioProcessor, public juce::ChangeBroadcaster
+{
+public:
+    VoiceSynthProcessor();
+    ~VoiceSynthProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 2.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    // ---- для окна (вызывать из UI-потока) ----
+    void loadFile (const juce::File& f);
+    void setSoundType (int t);
+    int getSoundType() const { return soundType.load(); }
+    std::shared_ptr<const vs::Sound> getSound() const;
+    juce::String getStatus() const;
+    juce::String getSourceName() const;
+    bool isBusy() const { return busy.load() > 0; }
+
+    juce::AudioParameterFloat* volume = nullptr;
+    juce::AudioParameterBool* poly = nullptr;
+    juce::MidiKeyboardState keyboardState;
+    bool darkTheme = false;
+
+private:
+    void startAnalysis();
+    void publish (std::shared_ptr<const vs::Sound> s, const juce::String& status);
+    void setStatus (const juce::String& s);
+
+    juce::ThreadPool pool { 1 };
+    std::atomic<int> busy { 0 };
+    std::atomic<int> soundType { vs::Lead };
+    std::atomic<int> generation { 0 };
+
+    mutable juce::CriticalSection dataLock; // исходник, статус, звук для окна
+    std::vector<float> source;
+    double sourceRate = 44100.0;
+    juce::String sourceName, status;
+    std::shared_ptr<const vs::Sound> uiSound;
+
+    juce::SpinLock swapLock; // передача звука в аудиопоток без аллокаций
+    std::shared_ptr<const vs::Sound> pending, audioSound;
+    bool hasPending = false;
+
+    vs::Engine engine;
+    juce::AudioBuffer<float> work;
+    float gainSmooth = 0.0f;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VoiceSynthProcessor)
+};

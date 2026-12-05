@@ -1,0 +1,273 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+namespace { constexpr double kMaxSeconds = 20.0; }
+
+VoiceSynthProcessor::VoiceSynthProcessor()
+    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+{
+    addParameter (volume = new juce::AudioParameterFloat (juce::ParameterID { "volume", 1 }, juce::String::fromUTF8 ("Громкость"),
+                                                          juce::NormalisableRange<float> (-40.0f, 6.0f, 0.1f), 0.0f,
+                                                          juce::AudioParameterFloatAttributes().withLabel ("dB")));
+    addParameter (poly = new juce::AudioParameterBool (juce::ParameterID { "poly", 1 }, juce::String::fromUTF8 ("Полифония"), false));
+    status = juce::String::fromUTF8 ("Выбери тип и перетащи запись голоса");
+}
+
+VoiceSynthProcessor::~VoiceSynthProcessor()
+{
+    ++generation;
+    pool.removeAllJobs (true, 10000);
+}
+
+bool VoiceSynthProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto out = layouts.getMainOutputChannelSet();
+    return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
+}
+
+void VoiceSynthProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    work.setSize (2, juce::jmax (samplesPerBlock, 4096));
+    engine.prepare (sampleRate);
+    if (audioSound) engine.setSound (audioSound);
+    gainSmooth = juce::Decibels::decibelsToGain (volume->get(), -40.0f);
+}
+
+void VoiceSynthProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int n = buffer.getNumSamples();
+    buffer.clear();
+    {
+        const juce::SpinLock::ScopedTryLockType l (swapLock);
+        if (l.isLocked() && hasPending)
+        {
+            std::swap (pending, audioSound); // старый звук освободится не в аудиопотоке
+            hasPending = false;
+            engine.setSound (audioSound);
+        }
+    }
+    engine.setPoly (poly->get());
+    keyboardState.processNextMidiBuffer (midi, 0, n, true);
+
+    const float target = volume->get() <= -39.9f ? 0.0f : juce::Decibels::decibelsToGain (volume->get());
+    const bool stereo = buffer.getNumChannels() > 1;
+    auto renderRange = [&] (int a, int b)
+    {
+        while (a < b)
+        {
+            const int len = juce::jmin (b - a, work.getNumSamples());
+            float* L = work.getWritePointer (0);
+            float* R = work.getWritePointer (1);
+            juce::FloatVectorOperations::clear (L, len);
+            juce::FloatVectorOperations::clear (R, len);
+            engine.render (L, R, len);
+            float* outL = buffer.getWritePointer (0, a);
+            float* outR = stereo ? buffer.getWritePointer (1, a) : nullptr;
+            for (int i = 0; i < len; ++i)
+            {
+                gainSmooth += 0.002f * (target - gainSmooth);
+                const float l = std::tanh (L[i] * gainSmooth), r = std::tanh (R[i] * gainSmooth);
+                if (outR != nullptr) { outL[i] = l; outR[i] = r; }
+                else outL[i] = 0.5f * (l + r);
+            }
+            a += len;
+        }
+    };
+
+    int pos = 0;
+    for (const auto meta : midi)
+    {
+        const int sp = juce::jlimit (0, n, meta.samplePosition);
+        renderRange (pos, sp);
+        pos = sp;
+        const auto m = meta.getMessage();
+        if (m.isNoteOn()) engine.noteOn (m.getNoteNumber(), m.getFloatVelocity());
+        else if (m.isNoteOff()) engine.noteOff (m.getNoteNumber());
+        else if (m.isPitchWheel()) engine.pitchBend ((float) (m.getPitchWheelValue() - 8192) / 8192.0f * 2.0f);
+        else if (m.isSustainPedalOn()) engine.sustainPedal (true);
+        else if (m.isSustainPedalOff()) engine.sustainPedal (false);
+        else if (m.isAllSoundOff()) engine.allNotesOff (true);
+        else if (m.isAllNotesOff()) engine.allNotesOff (false);
+    }
+    renderRange (pos, n);
+}
+
+// ---------------- загрузка и анализ ----------------
+void VoiceSynthProcessor::setStatus (const juce::String& s)
+{
+    const juce::ScopedLock l (dataLock);
+    status = s;
+}
+
+juce::String VoiceSynthProcessor::getStatus() const { const juce::ScopedLock l (dataLock); return status; }
+juce::String VoiceSynthProcessor::getSourceName() const { const juce::ScopedLock l (dataLock); return sourceName; }
+std::shared_ptr<const vs::Sound> VoiceSynthProcessor::getSound() const { const juce::ScopedLock l (dataLock); return uiSound; }
+
+void VoiceSynthProcessor::loadFile (const juce::File& f)
+{
+    ++busy;
+    setStatus (juce::String::fromUTF8 ("Загружаю ") + f.getFileName() + "...");
+    sendChangeMessage();
+    pool.addJob ([this, f]
+    {
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+        if (r == nullptr || r->lengthInSamples <= 0 || r->sampleRate < 8000.0)
+        {
+            setStatus (juce::String::fromUTF8 ("Не удалось открыть файл. Подходят wav, mp3, flac, ogg, aiff."));
+            --busy;
+            sendChangeMessage();
+            return;
+        }
+        const int len = (int) juce::jmin<juce::int64> (r->lengthInSamples, (juce::int64) (r->sampleRate * kMaxSeconds));
+        const int ch = (int) juce::jlimit (1u, 2u, r->numChannels);
+        juce::AudioBuffer<float> b (ch, len);
+        r->read (&b, 0, len, 0, true, ch > 1);
+        std::vector<float> mono ((size_t) len);
+        for (int i = 0; i < len; ++i)
+        {
+            float s = 0.0f;
+            for (int c = 0; c < ch; ++c) s += b.getSample (c, i);
+            mono[(size_t) i] = s / (float) ch;
+        }
+        {
+            const juce::ScopedLock l (dataLock);
+            source = std::move (mono);
+            sourceRate = r->sampleRate;
+            sourceName = f.getFileName();
+        }
+        startAnalysis();
+        --busy;
+        sendChangeMessage();
+    });
+}
+
+void VoiceSynthProcessor::setSoundType (int t)
+{
+    t = juce::jlimit (0, (int) vs::NumTypes - 1, t);
+    soundType = t;
+    *poly = vs::styleFor (t).poly;
+    bool has;
+    {
+        const juce::ScopedLock l (dataLock);
+        has = ! source.empty();
+    }
+    if (has) startAnalysis();
+    else sendChangeMessage();
+}
+
+void VoiceSynthProcessor::startAnalysis()
+{
+    const int gen = ++generation;
+    ++busy;
+    setStatus (juce::String::fromUTF8 ("Анализирую голос..."));
+    sendChangeMessage();
+    pool.addJob ([this, gen]
+    {
+        std::vector<float> x;
+        double sr;
+        {
+            const juce::ScopedLock l (dataLock);
+            x = source;
+            sr = sourceRate;
+        }
+        if (! x.empty() && gen == generation.load())
+        {
+            const auto p = vs::analyse (x, sr, soundType.load());
+            auto snd = vs::Sound::build (p);
+            if (gen == generation.load())
+                publish (snd, juce::String::fromUTF8 (p.summary.c_str()));
+        }
+        --busy;
+        sendChangeMessage();
+    });
+}
+
+void VoiceSynthProcessor::publish (std::shared_ptr<const vs::Sound> s, const juce::String& st)
+{
+    {
+        const juce::ScopedLock l (dataLock);
+        uiSound = s;
+        status = st;
+    }
+    std::shared_ptr<const vs::Sound> old;
+    {
+        const juce::SpinLock::ScopedLockType l (swapLock);
+        old = std::move (pending); // освобождаем вне блокировки
+        pending = std::move (s);
+        hasPending = true;
+    }
+}
+
+// ---------------- состояние проекта ----------------
+void VoiceSynthProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    juce::XmlElement x ("VoiceSynth");
+    x.setAttribute ("version", 1);
+    x.setAttribute ("type", soundType.load());
+    x.setAttribute ("dark", darkTheme);
+    x.setAttribute ("volume", (double) volume->get());
+    x.setAttribute ("poly", poly->get());
+    {
+        const juce::ScopedLock l (dataLock);
+        if (! source.empty())
+        {
+            x.setAttribute ("name", sourceName);
+            x.setAttribute ("rate", sourceRate);
+            juce::MemoryOutputStream mo;
+            {
+                juce::GZIPCompressorOutputStream gz (mo, 9);
+                for (float v : source)
+                {
+                    const auto s = (juce::int16) juce::jlimit (-32767, 32767, (int) std::lround (v * 32767.0f));
+                    gz.writeShort (s);
+                }
+            }
+            x.createNewChildElement ("audio")->addTextElement (mo.getMemoryBlock().toBase64Encoding());
+        }
+    }
+    copyXmlToBinary (x, dest);
+}
+
+void VoiceSynthProcessor::setStateInformation (const void* data, int size)
+{
+    auto x = getXmlFromBinary (data, size);
+    if (x == nullptr || ! x->hasTagName ("VoiceSynth")) return;
+    soundType = juce::jlimit (0, (int) vs::NumTypes - 1, x->getIntAttribute ("type", vs::Lead));
+    darkTheme = x->getBoolAttribute ("dark", false);
+    *volume = (float) x->getDoubleAttribute ("volume", 0.0);
+    *poly = x->getBoolAttribute ("poly", false);
+    if (auto* a = x->getChildByName ("audio"))
+    {
+        juce::MemoryBlock packed;
+        if (packed.fromBase64Encoding (a->getAllSubText()))
+        {
+            juce::MemoryInputStream mis (packed, false);
+            juce::GZIPDecompressorInputStream gz (mis);
+            std::vector<float> s;
+            while (! gz.isExhausted())
+            {
+                const auto v = gz.readShort();
+                s.push_back ((float) v / 32767.0f);
+            }
+            if (! s.empty())
+            {
+                {
+                    const juce::ScopedLock l (dataLock);
+                    source = std::move (s);
+                    sourceRate = x->getDoubleAttribute ("rate", 44100.0);
+                    sourceName = x->getStringAttribute ("name");
+                }
+                startAnalysis();
+                return;
+            }
+        }
+    }
+    sendChangeMessage();
+}
+
+juce::AudioProcessorEditor* VoiceSynthProcessor::createEditor() { return new VoiceSynthEditor (*this); }
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new VoiceSynthProcessor(); }

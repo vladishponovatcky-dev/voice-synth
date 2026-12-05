@@ -1,0 +1,21 @@
+name: Build VST3 (Windows)
+on: [push, workflow_dispatch]
+jobs:
+  core-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core DSP tests
+        run: g++ -O2 -std=c++17 -I Source Tests/test_core.cpp Source/Core/*.cpp -o test_core && ./test_core
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -A x64
+      - name: Build
+        run: cmake --build build --config Release --target VoiceSynth_VST3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoiceSynth-VST3
+          path: build/VoiceSynth_artefacts/Release/VST3/
