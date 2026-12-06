@@ -11,7 +11,7 @@ VoiceSynthProcessor::VoiceSynthProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
     addParameter (volume = new juce::AudioParameterFloat (juce::ParameterID { "volume", 1 }, juce::String::fromUTF8 ("Громкость"),
-                                                          juce::NormalisableRange<float> (-40.0f, 6.0f, 0.1f), 0.0f,
+                                                          juce::NormalisableRange<float> (-40.0f, 18.0f, 0.1f), 6.0f,
                                                           juce::AudioParameterFloatAttributes().withLabel ("dB")));
     addParameter (poly = new juce::AudioParameterBool (juce::ParameterID { "poly", 1 }, juce::String::fromUTF8 ("Полифония"), false));
     status = juce::String::fromUTF8 ("Выбери тип и перетащи запись голоса");
@@ -471,7 +471,7 @@ void VoiceSynthProcessor::setStateInformation (const void* data, int size)
     if (x == nullptr || ! x->hasTagName ("VoiceSynth")) return;
     soundType = juce::jlimit (0, (int) vs::NumTypes - 1, x->getIntAttribute ("type", vs::Lead));
     darkTheme = x->getBoolAttribute ("dark", false);
-    *volume = (float) x->getDoubleAttribute ("volume", 0.0);
+    *volume = (float) x->getDoubleAttribute ("volume", 6.0);
     *poly = x->getBoolAttribute ("poly", false);
     if (auto* ext = x->getChildByName ("EXTSYNTH")) slot.restoreState (*ext);
     if (auto* a = x->getChildByName ("audio"))

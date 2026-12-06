@@ -319,12 +319,15 @@ VoiceSynthEditor::VoiceSynthEditor (VoiceSynthProcessor& p)
 
     volSlider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     volSlider.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
-    volSlider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 18);
+    volSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    volSlider.setPopupDisplayEnabled (true, true, this);
+    volSlider.setDoubleClickReturnValue (true, 6.0);
+    volSlider.setTooltip (u ("Громкость выхода. Двойной клик — +6 дБ."));
     volAttach = std::make_unique<juce::SliderParameterAttachment> (*proc.volume, volSlider);
     addAndMakeVisible (volSlider);
-    volLabel.setText (u ("ГРОМКОСТЬ"), juce::dontSendNotification);
+    volLabel.setText (u ("ВЫХОД"), juce::dontSendNotification);
     volLabel.setFont (Theme::spaced (10.5f));
-    volLabel.setJustificationType (juce::Justification::centred);
+    volLabel.setJustificationType (juce::Justification::centredRight);
     volLabel.setColour (juce::Label::textColourId, Theme::dim);
     addAndMakeVisible (volLabel);
 
@@ -629,7 +632,7 @@ void VoiceSynthEditor::paint (juce::Graphics& g)
     g.drawText ("VOICE SYNTH", 0, 14, getWidth(), 28, juce::Justification::centred);
     g.setColour (Theme::dim);
     g.setFont (Theme::font (12.0f));
-    g.drawText (u ("напой звук — играй им с MIDI-клавиатуры  ·  v0.4.1"), 0, 42, getWidth(), 16, juce::Justification::centred);
+    g.drawText (u ("напой звук — играй им с MIDI-клавиатуры  ·  v0.4.2"), 0, 42, getWidth(), 16, juce::Justification::centred);
 
     for (auto c : { cardType, cardVoice, cardSound, cardExt }) Theme::drawCard (g, c.toFloat());
     sectionTitle (g, cardExt.withWidth (400), u ("4. Синтезатор (Serum 2, Pigments...)"));
@@ -712,8 +715,8 @@ void VoiceSynthEditor::resized()
 
     auto right = juce::Rectangle<int> (cardSound.getRight() - 16 - 230, cardSound.getY() + 34, 230, cardSound.getHeight() - 44);
     polyToggle.setBounds (right.getX() + 40, right.getY() + 2, 170, 26);
-    volSlider.setBounds (right.getX() + 70, right.getY() + 36, 90, 96);
-    volLabel.setBounds (right.getX() + 40, right.getY() + 134, 150, 16);
+    volSlider.setBounds (W - 24 - 62, 4, 62, 62);
+    volLabel.setBounds (W - 24 - 62 - 70, 26, 66, 16);
     timbreView.setBounds (cardSound.getX() + 16, cardSound.getY() + 34, cardSound.getWidth() - 32 - 250, 140);
     for (int i = 0; i < 4; ++i)
         tiles[i].setBounds (cardSound.getX() + 96 + i * 112, cardSound.getBottom() - 40, 104, 28);
