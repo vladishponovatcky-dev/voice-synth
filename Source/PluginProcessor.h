@@ -41,7 +41,7 @@ public:
     juce::String getSourceName() const;
     bool isBusy() const { return busy.load() > 0; }
 
-    // ---- запись с микрофона через «Voice Synth Mic» ----
+    // ---- запись с микрофона через «Voice Mic» ----
     void startRecording();
     void stopRecording();
     bool isRecording() const;

@@ -282,7 +282,7 @@ void VoiceSynthEditor::updateRecordButton()
     recordBtn.setButtonText (rec ? u ("Стоп") : u ("Записать голос"));
     Theme::setIcon (recordBtn, rec ? "stop" : "play");
     Theme::setStyle (recordBtn, "primary");
-    recordBtn.setTooltip (u ("Пишет с канала микшера, где стоит эффект Voice Synth Mic"));
+    recordBtn.setTooltip (u ("Пишет с канала микшера, где стоит эффект Voice Mic"));
     recordBtn.repaint();
 }
 
@@ -347,7 +347,7 @@ void VoiceSynthEditor::paint (juce::Graphics& g)
         g.fillEllipse ((float) x, (float) cardVoice.getY() + 15.0f, 8.0f, 8.0f);
         g.setColour (micOk ? Theme::text : Theme::dim);
         g.setFont (Theme::font (12.5f));
-        g.drawText (micOk ? u ("Микрофон подключён") : u ("Нет Voice Synth Mic в микшере"), x + 14, cardVoice.getY() + 9, 176, 20, juce::Justification::centredLeft);
+        g.drawText (micOk ? u ("Микрофон подключён") : u ("Нет Voice Mic в микшере"), x + 14, cardVoice.getY() + 9, 176, 20, juce::Justification::centredLeft);
     }
 
     // строка статуса под осциллограммой

@@ -20,7 +20,7 @@ jobs:
         run: |
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item -Recurse "build/VoiceSynth_artefacts/Release/VST3/Voice Synth.vst3" dist/
-          Copy-Item -Recurse "build/VoiceSynthMic_artefacts/Release/VST3/Voice Synth Mic.vst3" dist/
+          Copy-Item -Recurse "build/VoiceSynthMic_artefacts/Release/VST3/Voice Mic.vst3" dist/
       - uses: actions/upload-artifact@v4
         with:
           name: VoiceSynth-VST3

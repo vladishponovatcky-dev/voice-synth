@@ -54,12 +54,12 @@ target_link_libraries(VoiceSynth
     PRIVATE juce::juce_audio_utils juce::juce_audio_formats
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
-# Voice Synth Mic: эффект на канал микшера с микрофоном (FL не подаёт звук в инструменты)
+# Voice Mic: эффект на канал микшера с микрофоном (FL не подаёт звук в инструменты)
 juce_add_plugin(VoiceSynthMic
     COMPANY_NAME "Vladislav"
     PLUGIN_MANUFACTURER_CODE Vlad
     PLUGIN_CODE VcMc
-    PRODUCT_NAME "Voice Synth Mic"
+    PRODUCT_NAME "Voice Mic"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE

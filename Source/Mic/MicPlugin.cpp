@@ -1,5 +1,5 @@
-// Voice Synth Mic — эффект на канал микшера с микрофоном. Пропускает звук без изменений
-// и по команде из Voice Synth записывает голос в общий буфер.
+// Voice Mic — эффект на канал микшера с микрофоном. Пропускает звук без изменений
+// и по команде из Voice Synth или Melody Helper записывает голос в общий буфер.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../Link.h"
@@ -40,7 +40,22 @@ public:
         h->level.store (juce::jmax (pk, h->level.load() * 0.85f));
         if (h->armed.load() == 0 || ch == 0) return;
         const juce::int64 c0 = h->count.load();
-        if (c0 == 0) h->sampleRate.store (rate);
+        if (c0 == 0)
+        {
+            h->sampleRate.store (rate);
+            double ppq = -1.0, bpm = 0.0;
+            bool playing = false;
+            if (auto* ph = getPlayHead())
+                if (auto pos = ph->getPosition())
+                {
+                    if (auto p = pos->getPpqPosition()) ppq = *p;
+                    if (auto b = pos->getBpm()) bpm = *b;
+                    playing = pos->getIsPlaying();
+                }
+            h->startPpq.store (ppq);
+            h->bpm.store (bpm);
+            h->playing.store (playing ? 1 : 0);
+        }
         const int m = (int) juce::jmin<juce::int64> (n, vlink::kCapacity - c0);
         if (m <= 0) return;
         for (int i = 0; i < m; ++i)
@@ -83,12 +98,13 @@ public:
         g.fillAll (juce::Colour (0xff1a1d24));
         g.setColour (juce::Colours::white);
         g.setFont (juce::Font (juce::FontOptions().withHeight (18.0f).withStyle ("Bold")));
-        g.drawText ("Voice Synth Mic", 16, 12, 300, 24, juce::Justification::centredLeft);
+        g.drawText ("Voice Mic", 16, 12, 300, 24, juce::Justification::centredLeft);
         auto* h = proc.link.header;
         const bool rec = h != nullptr && h->armed.load() != 0;
         g.setFont (juce::Font (juce::FontOptions().withHeight (13.0f)));
         g.setColour (rec ? juce::Colour (0xffff5a5a) : juce::Colour (0xff8d96a5));
-        g.drawText (h == nullptr ? u ("Ошибка: нет общего буфера") : (rec ? u ("● Идёт запись в Voice Synth") : u ("Готов. Запись включается кнопкой в Voice Synth")),
+        g.drawText (h == nullptr ? u ("Ошибка: нет общего буфера") : (rec ? (h->owner.load() == vlink::MelodyHelper ? u ("● Идёт запись в Melody Helper") : u ("● Идёт запись в Voice Synth"))
+                                                                                 : u ("Готов. Запись — кнопкой в Voice Synth или Melody Helper")),
                     16, 40, 330, 20, juce::Justification::centredLeft);
         const float lvl = h != nullptr ? juce::jlimit (0.0f, 1.0f, h->level.load()) : 0.0f;
         juce::Rectangle<float> bar (16.0f, 74.0f, 328.0f, 12.0f);

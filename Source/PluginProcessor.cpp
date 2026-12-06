@@ -21,7 +21,7 @@ VoiceSynthProcessor::~VoiceSynthProcessor()
 {
     ++generation;
     pool.removeAllJobs (true, 10000);
-    if (link.header != nullptr) link.header->armed.store (0);
+    if (isRecording()) link.header->armed.store (0);
 }
 
 bool VoiceSynthProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -212,12 +212,13 @@ void VoiceSynthProcessor::startRecording()
     if (! link.open()) { setStatus (u8str ("Не удалось открыть связь с микрофоном")); sendChangeMessage(); return; }
     link.header->armed.store (0);
     link.header->count.store (0);
+    link.header->owner.store (vlink::VoiceSynth);
     link.header->armed.store (1);
     setStatus (u8str ("Запись... пой, потом нажми «Стоп»"));
     sendChangeMessage();
 }
 
-bool VoiceSynthProcessor::isRecording() const { return link.header != nullptr && link.header->armed.load() != 0; }
+bool VoiceSynthProcessor::isRecording() const { return link.header != nullptr && link.header->armed.load() != 0 && link.header->owner.load() == vlink::VoiceSynth; }
 float VoiceSynthProcessor::micLevel() const { return link.header != nullptr ? link.header->level.load() : 0.0f; }
 
 double VoiceSynthProcessor::recordedSeconds() const
@@ -238,7 +239,7 @@ bool VoiceSynthProcessor::micConnected()
 
 void VoiceSynthProcessor::stopRecording()
 {
-    if (link.header == nullptr) return;
+    if (! isRecording()) return;
     link.header->armed.store (0);
     const double sr = link.header->sampleRate.load();
     const auto cnt = (size_t) juce::jlimit<juce::int64> (0, vlink::kCapacity, link.header->count.load());
@@ -248,7 +249,7 @@ void VoiceSynthProcessor::stopRecording()
     for (auto v : x) pk = juce::jmax (pk, std::abs (v));
     if (pk < 0.003f || x.size() < (size_t) (sr * 0.1))
     {
-        setStatus (u8str ("Запись пустая: проверь, что Voice Synth Mic стоит на канале микшера с микрофоном"));
+        setStatus (u8str ("Запись пустая: проверь, что Voice Mic стоит на канале микшера с микрофоном"));
         sendChangeMessage();
         return;
     }

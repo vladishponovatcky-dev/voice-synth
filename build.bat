@@ -19,7 +19,7 @@ if errorlevel 1 ( echo [!] Ошибка сборки. Пришли Claude тек
 echo.
 echo Копирую в C:\Program Files\Common Files\VST3 ...
 xcopy /E /I /Y "build\VoiceSynth_artefacts\Release\VST3\Voice Synth.vst3" "%CommonProgramFiles%\VST3\Voice Synth.vst3" >nul
-xcopy /E /I /Y "build\VoiceSynthMic_artefacts\Release\VST3\Voice Synth Mic.vst3" "%CommonProgramFiles%\VST3\Voice Synth Mic.vst3" >nul
+xcopy /E /I /Y "build\VoiceSynthMic_artefacts\Release\VST3\Voice Mic.vst3" "%CommonProgramFiles%\VST3\Voice Mic.vst3" >nul
 if errorlevel 1 ( echo [!] Нет прав. Запусти build.bat правой кнопкой - "Запуск от имени администратора". & pause & exit /b 1 )
 echo Готово! Теперь в FL: Options - Manage plugins - Find installed plugins.
 pause
