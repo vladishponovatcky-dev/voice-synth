@@ -180,6 +180,7 @@ int main()
         for (auto& n : p.phrase) notes += std::to_string (n.note) + " ";
         CHECK (p.phrase.size() == 3 && p.phrase[0].note == 57 && p.phrase[1].note == 60 && p.phrase[2].note == 64, "phrase notes %s", notes.c_str());
         if (! p.phrase.empty()) CHECK (std::abs (p.phrase[1].start - 0.55f) < 0.06f && std::abs (p.phrase[1].len - 0.4f) < 0.12f, "note2 at %.2f len %.2f", p.phrase[1].start, p.phrase[1].len);
+        CHECK (p.tone.attack < 0.1f, "multi-note attack %.3f", p.tone.attack);
         auto snd = Sound::build (p);
         auto r = renderNotes (snd, p.phrase, 48000.0);
         float rms, peak; bool fin;

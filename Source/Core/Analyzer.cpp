@@ -285,8 +285,21 @@ void analyseTone (const std::vector<float>& x, double sr, const std::vector<floa
         tp.noise = std::max (tp.noise, 0.85f);
     }
 
-    // огибающая громкости
+    // огибающая громкости: если напето несколько нот — по самой длинной
     const float hopSec = (float) (eh / sr);
+    if (p.phrase.size() >= 2)
+    {
+        const NoteEv* lg = &p.phrase[0];
+        for (auto& n : p.phrase) if (n.len > lg->len) lg = &n;
+        const int ns = std::clamp ((int) ((lg->start - 0.03f) / hopSec), 0, (int) rms.size() - 1);
+        const int ne = std::clamp ((int) ((lg->start + lg->len + 0.1f) / hopSec), ns, (int) rms.size() - 1);
+        int a = ns, b = ne;
+        float lp = 0.0f;
+        for (int i = ns; i <= ne; ++i) lp = std::max (lp, rms[(size_t) i]);
+        while (a < b && rms[(size_t) a] < 0.05f * lp) ++a;
+        while (b > a && rms[(size_t) b] < 0.05f * lp) --b;
+        if (b - a > 4) { s = a; e = b; }
+    }
     int pi = s;
     for (int i = s; i <= e; ++i) if (rms[(size_t) i] > rms[(size_t) pi]) pi = i;
     const float peak = rms[(size_t) pi];
