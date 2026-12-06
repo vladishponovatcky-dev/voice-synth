@@ -312,6 +312,10 @@ VoiceSynthEditor::VoiceSynthEditor (VoiceSynthProcessor& p)
 
 VoiceSynthEditor::~VoiceSynthEditor()
 {
+    proc.slot.beforeUnload = nullptr;
+    proc.slot.onChanged = nullptr;
+    proc.match.onUpdate = nullptr;
+    synthWin.reset();
     proc.removeChangeListener (this);
     setLookAndFeel (nullptr);
 }
@@ -355,9 +359,97 @@ void VoiceSynthEditor::refresh()
         }
     }
     updatePreviewButtons();
+    updateExtButtons();
     voiceView.repaint();
     timbreView.repaint();
     repaint();
+}
+
+void VoiceSynthEditor::fillSynthBox()
+{
+    synthBox.clear (juce::dontSendNotification);
+    synthList = SynthLibrary::get().instruments();
+    synthBox.addItem (u ("Встроенный (из голоса)"), 1);
+    if (! synthList.isEmpty()) synthBox.addSectionHeading (u ("Установленные синты"));
+    int sel = 1;
+    const auto cur = proc.slot.isActive() ? proc.slot.getDescription() : juce::PluginDescription();
+    for (int i = 0; i < synthList.size(); ++i)
+    {
+        synthBox.addItem (synthList[i].name + (synthList[i].manufacturerName.isNotEmpty() ? "  (" + synthList[i].manufacturerName + ")" : juce::String()), 10 + i);
+        if (proc.slot.isActive() && (synthList[i].fileOrIdentifier == cur.fileOrIdentifier && synthList[i].name == cur.name)) sel = 10 + i;
+    }
+    if (proc.slot.isActive() && sel == 1)
+    {
+        synthBox.addItem (proc.slot.getName(), 5);
+        sel = 5;
+    }
+    synthBox.addSeparator();
+    synthBox.addItem (SynthLibrary::get().isScanning() ? u ("Идёт поиск синтов...") : u ("Найти установленные синты..."), 900);
+    synthBox.setSelectedId (sel, juce::dontSendNotification);
+}
+
+void VoiceSynthEditor::synthChosen()
+{
+    const int id = synthBox.getSelectedId();
+    if (id == 900)
+    {
+        extError = u ("Ищу синты в папках VST3... (Serum 2, Pigments и др.)");
+        repaint (cardExt);
+        juce::Component::SafePointer<VoiceSynthEditor> safe (this);
+        SynthLibrary::get().startScan ([safe]
+        {
+            if (safe == nullptr) return;
+            safe->extError = u ("Найдено синтов: ") + juce::String (SynthLibrary::get().instruments().size());
+            safe->fillSynthBox();
+            safe->repaint (safe->cardExt);
+        });
+        fillSynthBox();
+        return;
+    }
+    if (id == 1) { proc.slot.unload(); updateExtButtons(); return; }
+    if (id >= 10 && id - 10 < synthList.size())
+    {
+        extError = u ("Загружаю ") + synthList[id - 10].name + "...";
+        repaint (cardExt);
+        juce::Component::SafePointer<VoiceSynthEditor> safe (this);
+        proc.slot.load (synthList[id - 10], [safe] (const juce::String& err)
+        {
+            if (safe == nullptr) return;
+            safe->extError = err.isEmpty() ? juce::String() : u ("Ошибка: ") + err;
+            safe->fillSynthBox();
+            safe->updateExtButtons();
+            if (err.isEmpty()) safe->openSynthWindow();
+        });
+    }
+}
+
+void VoiceSynthEditor::openSynthWindow()
+{
+    auto* inst = proc.slot.getInstance();
+    if (inst == nullptr) return;
+    if (synthWin != nullptr) { synthWin->toFront (true); return; }
+    juce::Component::SafePointer<VoiceSynthEditor> safe (this);
+    synthWin = std::make_unique<SynthWindow> (*inst, [safe]
+    {
+        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->synthWin.reset(); });
+    });
+}
+
+void VoiceSynthEditor::updateExtButtons()
+{
+    const bool ext = proc.slot.isActive();
+    const bool run = proc.match.isRunning();
+    const auto snd = proc.getSound();
+    const bool voiceOk = snd != nullptr && snd->profile.valid;
+    winBtn.setEnabled (ext);
+    matchBtn.setButtonText (run ? u ("Стоп") : u ("Подобрать под голос"));
+    Theme::setStyle (matchBtn, "primary");
+    Theme::setIcon (matchBtn, run ? "stop" : "play");
+    matchBtn.setEnabled (ext && (run || (voiceOk && snd->profile.type != vs::Drums)));
+    learnBtn.setEnabled (ext && ! run && voiceOk);
+    undoBtn.setEnabled (ext && ! run && proc.match.canUndo());
+    synthBox.setEnabled (! run);
+    matchBtn.repaint();
 }
 
 void VoiceSynthEditor::updatePreviewButtons()
@@ -436,9 +528,28 @@ void VoiceSynthEditor::paint (juce::Graphics& g)
     g.drawText ("Voice Synth", 24, 16, 300, 26, juce::Justification::centredLeft);
     g.setColour (Theme::dim);
     g.setFont (Theme::font (13.0f));
-    g.drawText (u ("Напой звук — играй им с MIDI-клавиатуры · v0.2"), 24, 40, 420, 18, juce::Justification::centredLeft);
+    g.drawText (u ("Напой звук — играй им с MIDI-клавиатуры · v0.3"), 24, 40, 420, 18, juce::Justification::centredLeft);
 
-    for (auto c : { cardType, cardVoice, cardSound }) Theme::drawCard (g, c.toFloat());
+    for (auto c : { cardType, cardVoice, cardSound, cardExt }) Theme::drawCard (g, c.toFloat());
+    sectionTitle (g, cardExt.withWidth (400), u ("4. Синтезатор (Serum 2, Pigments...)"));
+    {
+        const bool run = proc.match.isRunning();
+        juce::String st = extError.isNotEmpty() ? extError : proc.match.status();
+        if (st.isEmpty())
+            st = proc.slot.isActive() ? u ("Играет ") + proc.slot.getName() + u (". «Подобрать под голос» накрутит его ручки под твой звук. Совет: сначала выбери в нём похожий пресет.")
+                                      : u ("Сейчас играет встроенный звук из голоса. Выбери синт из списка, чтобы подобрать звук в нём.");
+        g.setColour (run ? Theme::accent : Theme::dim);
+        g.setFont (Theme::fontMed (12.5f));
+        g.drawText (st, cardExt.getX() + 16, cardExt.getBottom() - 28, cardExt.getWidth() - 32 - (run ? 170 : 0), 20, juce::Justification::centredLeft, true);
+        if (run)
+        {
+            juce::Rectangle<float> bar ((float) cardExt.getRight() - 176.0f, (float) cardExt.getBottom() - 21.0f, 160.0f, 6.0f);
+            g.setColour (Theme::faint.withAlpha (0.5f));
+            g.fillRoundedRectangle (bar, 3.0f);
+            g.setColour (Theme::accent);
+            g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, proc.match.progress())), 3.0f);
+        }
+    }
     sectionTitle (g, cardType, u ("1. Что напето"));
     sectionTitle (g, cardVoice.withWidth (260), u ("2. Голос"));
     sectionTitle (g, cardSound, u ("3. Звук"));
@@ -508,5 +619,15 @@ void VoiceSynthEditor::resized()
     playBtn.setBounds (cardVoice.getRight() - 16 - 130 - 8 - 110, cardVoice.getBottom() - 30, 130, 24);
     origBtn.setBounds (cardVoice.getRight() - 16 - 110, cardVoice.getBottom() - 30, 110, 24);
 
-    keyboard.setBounds (pad, cardSound.getBottom() + 12, W - 2 * pad, getHeight() - cardSound.getBottom() - 12 - pad);
+    cardExt = { pad, cardSound.getBottom() + 10, W - 2 * pad, 92 };
+    {
+        int x = cardExt.getX() + 16;
+        const int y = cardExt.getY() + 32, h = 28;
+        synthBox.setBounds (x, y, 220, h); x += 228;
+        winBtn.setBounds (x, y, 90, h); x += 98;
+        matchBtn.setBounds (x, y, 180, h); x += 188;
+        learnBtn.setBounds (x, y, 110, h); x += 118;
+        undoBtn.setBounds (x, y, 130, h);
+    }
+    keyboard.setBounds (pad, cardExt.getBottom() + 12, W - 2 * pad, getHeight() - cardExt.getBottom() - 12 - pad);
 }

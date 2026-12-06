@@ -1,6 +1,7 @@
 // Тесты ядра без JUCE: g++ -O2 -std=c++17 -I Source Tests/test_core.cpp Source/Core/*.cpp
 #include "Core/Analyzer.h"
 #include "Core/Engine.h"
+#include "Core/Match.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -196,6 +197,49 @@ int main()
         auto x = voice (220.0f, 0.3f, 0.0f, 0.005f);
         auto p = analyse (x, SR, Drums);
         CHECK (! p.phrase.empty(), "drum phrase %zu", p.phrase.size());
+    }
+    // 7. Подбор ручек: «чужой синт» (пила + ФНЧ + атака/затухание + шум), ищем заданные значения
+    {
+        auto fake = [] (const std::vector<float>& p, float hold)
+        {
+            const double cutoff = 100.0 * std::pow (100.0, p[0]);
+            const double att = 0.002 + p[1] * 0.8, rel = 0.02 + p[2] * 1.0;
+            const float nz = p[3];
+            std::mt19937 g (5);
+            std::uniform_real_distribution<float> ud (-1.0f, 1.0f);
+            std::vector<float> x ((size_t) ((hold + 0.6) * SR));
+            double ph = 0.0, ic1 = 0.0, ic2 = 0.0, env = 0.0;
+            const double gg = std::tan (3.14159 * std::min (cutoff, SR * 0.45) / SR), k = 1.0;
+            for (size_t i = 0; i < x.size(); ++i)
+            {
+                const double t = i / SR;
+                ph += 220.0 / SR; ph -= std::floor (ph);
+                const double in = (2.0 * ph - 1.0) * (1.0 - nz) + nz * ud (g);
+                const double a1 = 1.0 / (1.0 + gg * (gg + k)), a2 = gg * a1, a3 = gg * a2;
+                const double v3 = in - ic2, v1 = a1 * ic1 + a2 * v3, v2 = ic2 + a2 * ic1 + a3 * v3;
+                ic1 = 2 * v1 - ic1; ic2 = 2 * v2 - ic2;
+                if (t < hold) env = std::min (1.0, t / att); else env *= std::exp (-4.6 / (rel * SR));
+                x[i] = (float) (0.5 * v2 * env);
+            }
+            return x;
+        };
+        const float hold = 1.0f;
+        const std::vector<float> target = { 0.65f, 0.3f, 0.25f, 0.1f, 0.5f };
+        const auto tfp = fingerprint (fake (target, hold), SR, hold);
+        std::vector<float> init = { 0.2f, 0.8f, 0.8f, 0.7f, 0.1f };
+        const float d0 = fpDistance (tfp, fingerprint (fake (init, hold), SR, hold));
+        Matcher m;
+        m.start (init, 300, 7, {});
+        std::vector<float> c;
+        auto t0 = std::chrono::steady_clock::now();
+        while (m.next (c)) m.report (fpDistance (tfp, fingerprint (fake (c, hold), SR, hold)));
+        auto ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+        const auto& b = m.best();
+        std::printf ("match: d0 %.3f -> %.3f (sim %.0f%% -> %.0f%%), params %.2f %.2f %.2f %.2f, %.0f ms\n", d0, m.bestDist(),
+                     similarity (d0), similarity (m.bestDist()), b[0], b[1], b[2], b[3], ms);
+        CHECK (m.bestDist() < d0 * 0.25f, "match improves %.3f -> %.3f", d0, m.bestDist());
+        CHECK (std::abs (b[0] - 0.65f) < 0.12f && std::abs (b[1] - 0.3f) < 0.15f && std::abs (b[3] - 0.1f) < 0.15f, "match params");
+        CHECK (fpDistance (tfp, tfp) < 1e-6f, "self distance 0");
     }
     // 4. Тишина и короткий файл
     {

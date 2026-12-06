@@ -71,7 +71,10 @@ private:
     VoiceSynthProcessor& proc;
     Theme::LookAndFeel lnf;
     juce::OwnedArray<juce::TextButton> typeButtons;
-    juce::TextButton openBtn, themeBtn, recordBtn, playBtn, origBtn;
+    juce::TextButton openBtn, themeBtn, recordBtn, playBtn, origBtn, winBtn, matchBtn, learnBtn, undoBtn;
+    juce::ComboBox synthBox;
+    std::unique_ptr<SynthWindow> synthWin;
+    juce::Array<juce::PluginDescription> synthList;
     ExportTile tiles[4];
     juce::ToggleButton polyToggle;
     juce::Slider volSlider;
@@ -82,12 +85,16 @@ private:
     std::unique_ptr<juce::SliderParameterAttachment> volAttach;
     std::unique_ptr<juce::ButtonParameterAttachment> polyAttach;
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::Rectangle<int> cardType, cardVoice, cardSound;
+    juce::Rectangle<int> cardType, cardVoice, cardSound, cardExt;
+    void fillSynthBox();
+    void synthChosen();
+    void openSynthWindow();
+    void updateExtButtons();
     bool wasBusy = false, micOk = false, wasRec = false;
     void updateRecordButton();
     void updatePreviewButtons();
     int lastPreview = -1;
-    juce::String lastSaved;
+    juce::String lastSaved, extError;
     juce::TooltipWindow tooltipWindow { this, 600 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VoiceSynthEditor)

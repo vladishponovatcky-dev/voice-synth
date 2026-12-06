@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(VoiceSynth VERSION 0.2.0)
+project(VoiceSynth VERSION 0.3.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,7 +35,10 @@ target_sources(VoiceSynth PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/Core/Analyzer.cpp
-    Source/Core/Engine.cpp)
+    Source/Core/Engine.cpp
+    Source/Core/Match.cpp
+    Source/SynthHost.cpp
+    Source/SoundMatch.cpp)
 target_include_directories(VoiceSynth PRIVATE Source)
 
 target_compile_definitions(VoiceSynth PUBLIC
@@ -43,6 +46,7 @@ target_compile_definitions(VoiceSynth PUBLIC
     JUCE_USE_CURL=0
     JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_USE_WINDOWS_MEDIA_FORMAT=1
+    JUCE_PLUGINHOST_VST3=1
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0)
 

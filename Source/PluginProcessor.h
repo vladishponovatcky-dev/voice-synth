@@ -5,6 +5,8 @@
 #include "Core/Analyzer.h"
 #include "Core/Engine.h"
 #include "Link.h"
+#include "SynthHost.h"
+#include "SoundMatch.h"
 
 // Всё, что нужно аудиопотоку после анализа: звук + готовое прослушивание + оригинал
 struct Bundle
@@ -66,6 +68,11 @@ public:
     juce::File exportWav (int what);
     static juce::File exportFolder();
 
+    // ---- внешний синт и подбор под голос ----
+    SynthSlot slot;
+    SoundMatch match;
+    bool startMatch (bool learnOnly, juce::String& error);
+
     juce::AudioParameterFloat* volume = nullptr;
     juce::AudioParameterBool* poly = nullptr;
     juce::MidiKeyboardState keyboardState;
@@ -92,6 +99,8 @@ private:
     std::shared_ptr<const Bundle> pending, audioBundle;
     std::atomic<int> previewReq { -1 }, previewNow { 0 };
     double previewPos = 0.0;
+    bool previewStopPending = false;
+    juce::MidiBuffer extMidi;
     std::atomic<double> hostRate { 44100.0 };
     bool hasPending = false;
 

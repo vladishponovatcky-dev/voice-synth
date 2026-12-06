@@ -35,6 +35,8 @@ void VoiceSynthProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     work.setSize (2, juce::jmax (samplesPerBlock, 4096));
     engine.prepare (sampleRate);
     hostRate.store (sampleRate);
+    slot.prepare (sampleRate, samplesPerBlock);
+    extMidi.ensureSize (8192);
     if (audioBundle) engine.setSound (audioBundle->sound);
     gainSmooth = juce::Decibels::decibelsToGain (volume->get(), -40.0f);
 }
@@ -55,12 +57,61 @@ void VoiceSynthProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         }
     }
     engine.setPoly (poly->get());
-    if (const int req = previewReq.exchange (-1); req >= 0) { previewNow.store (req); previewPos = 0.0; }
+    if (const int req = previewReq.exchange (-1); req >= 0)
+    {
+        if (previewNow.load() == PreviewPhrase) previewStopPending = true;
+        previewNow.store (req);
+        previewPos = 0.0;
+    }
     const double outRate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
     keyboardState.processNextMidiBuffer (midi, 0, n, true);
 
     const float target = volume->get() <= -39.9f ? 0.0f : juce::Decibels::decibelsToGain (volume->get());
     const bool stereo = buffer.getNumChannels() > 1;
+
+    // ---- внешний синт (Serum, Pigments...) вместо встроенного движка ----
+    if (slot.isActive())
+    {
+        extMidi.clear();
+        extMidi.addEvents (midi, 0, n, 0);
+        if (previewStopPending) { extMidi.addEvent (juce::MidiMessage::allNotesOff (1), 0); previewStopPending = false; }
+        const int pm = previewNow.load();
+        if (pm == PreviewPhrase && audioBundle != nullptr && audioBundle->sound != nullptr)
+        {
+            const auto a = (juce::int64) previewPos, b = a + n;
+            double lastEnd = 0.0;
+            for (auto& e : audioBundle->sound->profile.phrase)
+            {
+                const auto on = (juce::int64) (e.start * outRate), off = (juce::int64) ((e.start + e.len) * outRate);
+                if (on >= a && on < b) extMidi.addEvent (juce::MidiMessage::noteOn (1, e.note, juce::jlimit (0.05f, 1.0f, e.vel)), (int) (on - a));
+                if (off >= a && off < b) extMidi.addEvent (juce::MidiMessage::noteOff (1, e.note), (int) (off - a));
+                lastEnd = juce::jmax (lastEnd, (double) (e.start + e.len));
+            }
+            previewPos += n;
+            if (previewPos > (lastEnd + 2.0) * outRate) previewNow.store (0);
+        }
+        slot.process (buffer, extMidi, n, getPlayHead());
+        if (pm == PreviewOriginal && audioBundle != nullptr)
+        {
+            const auto& bd = *audioBundle;
+            const double step = bd.origRate / outRate;
+            for (int i = 0; i < n; ++i)
+            {
+                const size_t k = (size_t) previewPos;
+                if (k + 1 >= bd.orig.size()) { previewNow.store (0); break; }
+                const float fr = (float) (previewPos - (double) k);
+                const float v = 0.9f * (bd.orig[k] + (bd.orig[k + 1] - bd.orig[k]) * fr);
+                for (int c = 0; c < buffer.getNumChannels(); ++c) buffer.addSample (c, i, v);
+                previewPos += step;
+            }
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            gainSmooth += 0.002f * (target - gainSmooth);
+            for (int c = 0; c < buffer.getNumChannels(); ++c) buffer.setSample (c, i, buffer.getSample (c, i) * gainSmooth);
+        }
+        return;
+    }
     auto renderRange = [&] (int a, int b)
     {
         while (a < b)
@@ -305,6 +356,11 @@ void VoiceSynthProcessor::stopRecording()
     startAnalysis();
 }
 
+bool VoiceSynthProcessor::startMatch (bool learnOnly, juce::String& error)
+{
+    return match.start (learnOnly, slot, getSound(), error);
+}
+
 // ---------------- экспорт WAV ----------------
 juce::File VoiceSynthProcessor::exportFolder()
 {
@@ -334,10 +390,26 @@ juce::File VoiceSynthProcessor::exportWav (int what)
         default: notes = { { 0.0f, 0.2f, 42, 1.0f } }; part = u8str ("хэт"); break;
     }
     if (notes.empty()) return {};
-    const auto r = vs::renderNotes (b->sound, notes, 44100.0, drums ? 0.5f : 1.5f);
+    vs::Rendered r;
+    juce::String extName;
+    if (slot.isActive())
+    {
+        juce::String err;
+        if (auto copy = SoundMatch::makeCopy (slot, 44100.0, err))
+        {
+            r = SoundMatch::renderNotes (*copy, notes, 44100.0, 2.0f);
+            extName = juce::File::createLegalFileName (slot.getName()) + "_";
+            // обрезать тишину в хвосте
+            size_t last = r.l.size();
+            while (last > 0 && std::abs (r.l[last - 1]) < 1e-4f && std::abs (r.r[last - 1]) < 1e-4f) --last;
+            r.l.resize (last);
+            r.r.resize (last);
+        }
+    }
+    else r = vs::renderNotes (b->sound, notes, 44100.0, drums ? 0.5f : 1.5f);
     if (r.l.empty()) return {};
     const auto bytes = vs::wavBytes (r);
-    const auto name = u8str (vs::typeName (prof.type)) + "_" + part + "_" + juce::Time::getCurrentTime().formatted ("%Y-%m-%d_%H-%M-%S") + ".wav";
+    const auto name = extName + u8str (vs::typeName (prof.type)) + "_" + part + "_" + juce::Time::getCurrentTime().formatted ("%Y-%m-%d_%H-%M-%S") + ".wav";
     auto f = exportFolder().getChildFile (name.replaceCharacter (' ', '_'));
     f.deleteFile();
     juce::FileOutputStream os (f);
@@ -356,6 +428,7 @@ void VoiceSynthProcessor::getStateInformation (juce::MemoryBlock& dest)
     x.setAttribute ("dark", darkTheme);
     x.setAttribute ("volume", (double) volume->get());
     x.setAttribute ("poly", poly->get());
+    if (auto ext = slot.saveState ("EXTSYNTH")) x.addChildElement (ext.release());
     {
         const juce::ScopedLock l (dataLock);
         if (! source.empty())
@@ -385,6 +458,7 @@ void VoiceSynthProcessor::setStateInformation (const void* data, int size)
     darkTheme = x->getBoolAttribute ("dark", false);
     *volume = (float) x->getDoubleAttribute ("volume", 0.0);
     *poly = x->getBoolAttribute ("poly", false);
+    if (auto* ext = x->getChildByName ("EXTSYNTH")) slot.restoreState (*ext);
     if (auto* a = x->getChildByName ("audio"))
     {
         juce::MemoryBlock packed;
