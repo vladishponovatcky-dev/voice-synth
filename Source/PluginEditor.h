@@ -71,7 +71,7 @@ private:
     VoiceSynthProcessor& proc;
     Theme::LookAndFeel lnf;
     juce::OwnedArray<juce::TextButton> typeButtons;
-    juce::TextButton openBtn, themeBtn, recordBtn, playBtn, origBtn, winBtn, matchBtn, learnBtn, undoBtn;
+    juce::TextButton openBtn, themeBtn, recordBtn, playBtn, origBtn, clearBtn, winBtn, matchBtn, learnBtn, undoBtn;
     juce::ComboBox synthBox;
     std::unique_ptr<SynthWindow> synthWin;
     juce::Array<juce::PluginDescription> synthList;
@@ -90,6 +90,7 @@ private:
     void synthChosen();
     void openSynthWindow();
     void updateExtButtons();
+    void startMatch (bool learnOnly);
     bool wasBusy = false, micOk = false, wasRec = false;
     void updateRecordButton();
     void updatePreviewButtons();

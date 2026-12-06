@@ -55,6 +55,7 @@ public:
     // ---- запись с микрофона через «Voice Mic» ----
     void startRecording();
     void stopRecording();
+    void clearRecording();
     bool isRecording() const;
     bool micConnected();        // вызывать из UI-таймера
     float micLevel() const;

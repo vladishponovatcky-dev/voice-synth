@@ -333,9 +333,12 @@ void VoiceSynthProcessor::stopRecording()
     // обрезать тишину по краям
     float pk = 0.0f;
     for (auto v : x) pk = juce::jmax (pk, std::abs (v));
-    if (pk < 0.003f || x.size() < (size_t) (sr * 0.1))
+    if (pk < 0.0003f || x.size() < (size_t) (sr * 0.1))
     {
-        setStatus (u8str ("Запись пустая: проверь, что Voice Mic стоит на канале микшера с микрофоном"));
+        setStatus (x.size() < (size_t) (sr * 0.1)
+                       ? u8str ("Ничего не записалось: Voice Mic не получил звук (он должен стоять на канале микшера с микрофоном)")
+                       : u8str ("Запись тихая (") + juce::String (juce::Decibels::gainToDecibels (pk), 0)
+                             + u8str (" дБ): проверь вход микрофона на канале микшера"));
         sendChangeMessage();
         return;
     }
@@ -359,6 +362,18 @@ void VoiceSynthProcessor::stopRecording()
 bool VoiceSynthProcessor::startMatch (bool learnOnly, juce::String& error)
 {
     return match.start (learnOnly, slot, getSound(), error);
+}
+
+void VoiceSynthProcessor::clearRecording()
+{
+    ++generation; // отменить идущий анализ
+    {
+        const juce::ScopedLock l (dataLock);
+        source.clear();
+        sourceName.clear();
+    }
+    publish (std::make_shared<Bundle>(), juce::String::fromUTF8 ("Запись удалена. Нажми «Записать голос» или перетащи файл"));
+    sendChangeMessage();
 }
 
 // ---------------- экспорт WAV ----------------
