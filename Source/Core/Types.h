@@ -39,6 +39,8 @@ struct DrumProfile
     std::vector<DrumHit> hits;
 };
 
+struct NoteEv { float start, len; int note; float vel; }; // ноты, напетые в записи
+
 struct Profile
 {
     bool valid = false;
@@ -47,6 +49,7 @@ struct Profile
     ToneProfile tone;
     DrumProfile drums;
     std::vector<float> peaks; // огибающая для рисования, 0..1
+    std::vector<NoteEv> phrase; // что было напето (для «Прослушать» и экспорта)
     std::string summary;      // UTF-8
 };
 

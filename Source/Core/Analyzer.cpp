@@ -75,7 +75,7 @@ float median (std::vector<float> v)
     return v[v.size() / 2];
 }
 
-struct PitchFrame { float t, hz, conf; bool active, voiced; };
+struct PitchFrame { float t, hz, conf; bool active, voiced; float amp; };
 
 std::string fmt (const char* f, double a)
 {
@@ -105,10 +105,11 @@ void analyseTone (const std::vector<float>& x, double sr, const std::vector<floa
     int activeCnt = 0;
     for (int st = 0; st + W <= n; st += hop)
     {
-        PitchFrame f { (float) ((st + W / 2) / sr), 0.0f, 0.0f, false, false };
+        PitchFrame f { (float) ((st + W / 2) / sr), 0.0f, 0.0f, false, false, 0.0f };
         double ss = 0.0;
         for (int j = 0; j < W; ++j) ss += x[(size_t) (st + j)] * x[(size_t) (st + j)];
         const float r = (float) std::sqrt (ss / W);
+        f.amp = r;
         f.active = r > 0.06f * pk;
         if (f.active)
         {
@@ -134,6 +135,59 @@ void analyseTone (const std::vector<float>& x, double sr, const std::vector<floa
         }
     if (! vhz.empty()) f0 = median (vhz);
     tp.f0 = f0;
+
+    // напетая мелодия -> ноты
+    {
+        const float hopSec = (float) hop / (float) sr;
+        std::vector<int> mid (tr.size(), -1);
+        for (size_t i = 0; i < tr.size(); ++i)
+            if (tr[i].voiced) mid[i] = (int) std::lround (69.0 + 12.0 * std::log2 (tr[i].hz / 440.0));
+        auto sm = mid; // медианный фильтр 5 по звонким кадрам
+        for (size_t i = 0; i < tr.size(); ++i)
+        {
+            if (mid[i] < 0) continue;
+            std::vector<int> w;
+            for (int k = -2; k <= 2; ++k)
+            {
+                const long j = (long) i + k;
+                if (j >= 0 && j < (long) tr.size() && mid[(size_t) j] >= 0) w.push_back (mid[(size_t) j]);
+            }
+            std::nth_element (w.begin(), w.begin() + (long) w.size() / 2, w.end());
+            sm[i] = w[w.size() / 2];
+        }
+        float gpk = 1e-9f;
+        for (auto& f : tr) gpk = std::max (gpk, f.amp);
+        int cur = -1, gap = 0;
+        size_t st = 0;
+        float segPk = 0.0f;
+        auto close = [&] (size_t endFrame)
+        {
+            const float len = (float) (endFrame - st) * hopSec;
+            if (cur >= 0 && len >= 0.06f)
+                p.phrase.push_back ({ std::max (0.0f, tr[st].t - hopSec * 0.5f), len, cur, std::clamp (0.35f + 0.65f * segPk / gpk, 0.1f, 1.0f) });
+            cur = -1;
+        };
+        for (size_t i = 0; i < tr.size(); ++i)
+        {
+            const int m = sm[i];
+            if (m < 0)
+            {
+                if (cur >= 0 && ++gap >= 2) close (i - (size_t) gap + 1);
+                continue;
+            }
+            if (cur >= 0 && gap > 0 && gap < 2) gap = 0;
+            if (cur >= 0 && m != cur)
+            {
+                bool stable = true; // новая высота держится 3 кадра
+                for (size_t k = i; k < std::min (tr.size(), i + 3); ++k) if (sm[k] != m) stable = false;
+                if (! stable) continue;
+                close (i);
+            }
+            if (cur < 0) { cur = m; st = i; segPk = 0.0f; gap = 0; }
+            segPk = std::max (segPk, tr[i].amp);
+        }
+        if (cur >= 0) close (tr.size() - (size_t) gap);
+    }
     tp.voiced = activeCnt > 0 ? (float) vhz.size() / (float) activeCnt : 0.0f;
 
     // промежуток для кадров тембра
@@ -368,6 +422,8 @@ void analyseDrums (const std::vector<float>& x, double sr, const std::vector<flo
         else f.cls = 1;
         hits.push_back (f);
         p.drums.hits.push_back ({ (float) (s / sr), f.cls });
+        static const int drumNote[3] = { 36, 38, 42 };
+        p.phrase.push_back ({ (float) (s / sr), 0.15f, drumNote[f.cls], std::clamp (0.3f + 0.7f * rms[(size_t) pI] / pk, 0.1f, 1.0f) });
     }
 
     auto avg = [&] (int cls, auto get, float def)

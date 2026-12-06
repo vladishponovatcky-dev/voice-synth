@@ -176,6 +176,56 @@ void TimbreView::paint (juce::Graphics& g)
     }
 }
 
+// ================= ExportTile =================
+void ExportTile::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    const bool over = isMouseOver (true);
+    g.setColour (over ? Theme::accentSoft : Theme::field);
+    g.fillRoundedRectangle (r, 8.0f);
+    g.setColour (over ? Theme::accent : Theme::cardBorder);
+    g.drawRoundedRectangle (r, 8.0f, 1.0f);
+    // значок «волна»
+    juce::Path w;
+    const float cx = r.getX() + 16.0f, cy = r.getCentreY();
+    for (int i = 0; i <= 12; ++i)
+    {
+        const float x = cx - 7.0f + (float) i * 14.0f / 12.0f;
+        const float y = cy + std::sin ((float) i * 1.05f) * 5.0f;
+        if (i == 0) w.startNewSubPath (x, y); else w.lineTo (x, y);
+    }
+    g.setColour (Theme::accent);
+    g.strokePath (w, juce::PathStrokeType (1.6f));
+    g.setColour (Theme::text);
+    g.setFont (Theme::fontMed (12.5f));
+    g.drawText (title, r.withTrimmedLeft (28.0f).reduced (2.0f, 0.0f), juce::Justification::centredLeft, true);
+}
+
+void ExportTile::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragging || e.getDistanceFromDragStart() < 6 || ! make) return;
+    dragging = true;
+    const auto f = make();
+    if (f.existsAsFile())
+    {
+        if (onSaved) onSaved (f);
+        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
+    }
+}
+
+void ExportTile::mouseUp (const juce::MouseEvent& e)
+{
+    const bool wasDrag = dragging;
+    dragging = false;
+    if (wasDrag || e.getDistanceFromDragStart() >= 6 || ! make) return;
+    const auto f = make();
+    if (f.existsAsFile())
+    {
+        if (onSaved) onSaved (f);
+        f.revealToUser();
+    }
+}
+
 // ================= Editor =================
 VoiceSynthEditor::VoiceSynthEditor (VoiceSynthProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
@@ -206,6 +256,27 @@ VoiceSynthEditor::VoiceSynthEditor (VoiceSynthProcessor& p)
     addAndMakeVisible (recordBtn);
     updateRecordButton();
 
+    playBtn.onClick = [this] { proc.preview (proc.previewMode() == VoiceSynthProcessor::PreviewPhrase ? 0 : VoiceSynthProcessor::PreviewPhrase); };
+    origBtn.onClick = [this] { proc.preview (proc.previewMode() == VoiceSynthProcessor::PreviewOriginal ? 0 : VoiceSynthProcessor::PreviewOriginal); };
+    playBtn.setTooltip (u ("Сыграть напетую мелодию готовым звуком"));
+    origBtn.setTooltip (u ("Послушать исходную запись голоса"));
+    addAndMakeVisible (playBtn);
+    addAndMakeVisible (origBtn);
+    updatePreviewButtons();
+
+    for (int i = 0; i < 4; ++i)
+    {
+        tiles[i].make = [this, i]
+        {
+            const bool drums = proc.getSoundType() == vs::Drums;
+            const int what = drums ? (i == 0 ? 0 : i + 1) : i; // драмы: бит, бочка, малый, хэт; иначе: фраза, нота
+            return proc.exportWav (what);
+        };
+        tiles[i].onSaved = [this] (const juce::File& f) { lastSaved = f.getFileName(); repaint (cardSound); };
+        tiles[i].setTooltip (u ("Перетащи в плейлист или Channel rack FL. Клик — сохранить в Документы\\Voice Synth и открыть папку."));
+        addAndMakeVisible (tiles[i]);
+    }
+
     Theme::setStyle (themeBtn, "ghost");
     themeBtn.onClick = [this] { proc.darkTheme = ! proc.darkTheme; applyTheme(); };
     addAndMakeVisible (themeBtn);
@@ -234,7 +305,7 @@ VoiceSynthEditor::VoiceSynthEditor (VoiceSynthProcessor& p)
     addAndMakeVisible (keyboard);
 
     proc.addChangeListener (this);
-    setSize (840, 600);
+    setSize (840, 660);
     applyTheme();
     startTimerHz (15);
 }
@@ -271,9 +342,40 @@ void VoiceSynthEditor::refresh()
         typeButtons[i]->repaint();
     }
     polyToggle.setEnabled (t != vs::Drums);
+    {
+        const auto snd = proc.getSound();
+        const bool ok = snd != nullptr && snd->profile.valid;
+        const bool drums = t == vs::Drums;
+        const char* names[2][4] = { { "Фраза", "Нота C5", "", "" }, { "Бит", "Бочка", "Малый", "Хэт" } };
+        for (int i = 0; i < 4; ++i)
+        {
+            tiles[i].title = u (names[drums ? 1 : 0][i]);
+            tiles[i].setVisible (ok && tiles[i].title.isNotEmpty() && ! (i == 0 && snd->profile.phrase.empty()));
+            tiles[i].repaint();
+        }
+    }
+    updatePreviewButtons();
     voiceView.repaint();
     timbreView.repaint();
     repaint();
+}
+
+void VoiceSynthEditor::updatePreviewButtons()
+{
+    const int m = proc.previewMode();
+    playBtn.setButtonText (m == VoiceSynthProcessor::PreviewPhrase ? u ("Стоп") : u ("Прослушать"));
+    Theme::setIcon (playBtn, m == VoiceSynthProcessor::PreviewPhrase ? "stop" : "play");
+    Theme::setStyle (playBtn, "primary");
+    origBtn.setButtonText (m == VoiceSynthProcessor::PreviewOriginal ? u ("Стоп") : u ("Оригинал"));
+    Theme::setIcon (origBtn, m == VoiceSynthProcessor::PreviewOriginal ? "stop" : "play");
+    Theme::setStyle (origBtn, "soft");
+    const auto snd = proc.getSound();
+    const bool ok = snd != nullptr && snd->profile.valid && ! proc.isBusy();
+    playBtn.setEnabled (ok && ! snd->profile.phrase.empty());
+    origBtn.setEnabled (ok);
+    playBtn.repaint();
+    origBtn.repaint();
+    lastPreview = m;
 }
 
 void VoiceSynthEditor::updateRecordButton()
@@ -293,6 +395,7 @@ void VoiceSynthEditor::timerCallback()
     const bool b = proc.isBusy();
     const bool m = proc.micConnected();
     if (rec != wasRec) updateRecordButton();
+    if (proc.previewMode() != lastPreview || b != wasBusy) updatePreviewButtons();
     if (b || rec || b != wasBusy || rec != wasRec || m != micOk) { voiceView.repaint(); repaint (cardVoice); }
     wasBusy = b;
     wasRec = rec;
@@ -333,7 +436,7 @@ void VoiceSynthEditor::paint (juce::Graphics& g)
     g.drawText ("Voice Synth", 24, 16, 300, 26, juce::Justification::centredLeft);
     g.setColour (Theme::dim);
     g.setFont (Theme::font (13.0f));
-    g.drawText (u ("Напой звук — играй им с MIDI-клавиатуры · v0.1.1"), 24, 40, 420, 18, juce::Justification::centredLeft);
+    g.drawText (u ("Напой звук — играй им с MIDI-клавиатуры · v0.2"), 24, 40, 420, 18, juce::Justification::centredLeft);
 
     for (auto c : { cardType, cardVoice, cardSound }) Theme::drawCard (g, c.toFloat());
     sectionTitle (g, cardType, u ("1. Что напето"));
@@ -353,7 +456,7 @@ void VoiceSynthEditor::paint (juce::Graphics& g)
     // строка статуса под осциллограммой
     g.setColour (proc.isBusy() ? Theme::accent : Theme::text);
     g.setFont (Theme::fontMed (13.0f));
-    g.drawText (proc.getStatus(), cardVoice.getX() + 16, cardVoice.getBottom() - 28, cardVoice.getWidth() - 32, 20, juce::Justification::centredLeft);
+    g.drawText (proc.getStatus(), cardVoice.getX() + 16, cardVoice.getBottom() - 28, cardVoice.getWidth() - 32 - 270, 20, juce::Justification::centredLeft);
 
     // огибающая звука
     if (auto snd = proc.getSound(); snd != nullptr && snd->profile.valid && snd->profile.type != vs::Drums)
@@ -363,7 +466,17 @@ void VoiceSynthEditor::paint (juce::Graphics& g)
                                + u ("% · затухание ") + juce::String (snd->release, 2) + u (" с");
         g.setColour (Theme::dim);
         g.setFont (Theme::font (12.5f));
-        g.drawText (env, cardSound.getX() + 16, cardSound.getBottom() - 26, cardSound.getWidth() - 260, 18, juce::Justification::centredLeft);
+        g.drawText (env, timbreView.getX(), timbreView.getBottom() + 6, timbreView.getWidth(), 18, juce::Justification::centredLeft);
+    }
+    if (auto snd = proc.getSound(); snd != nullptr && snd->profile.valid)
+    {
+        g.setColour (Theme::text);
+        g.setFont (Theme::fontMed (13.0f));
+        g.drawText (u ("В проект:"), cardSound.getX() + 16, cardSound.getBottom() - 40, 80, 28, juce::Justification::centredLeft);
+        g.setColour (Theme::dim);
+        g.setFont (Theme::font (12.0f));
+        g.drawText (lastSaved.isNotEmpty() ? u ("Сохранено: ") + lastSaved : u ("перетащи плитку в FL или кликни, чтобы сохранить WAV"),
+                    tiles[3].getRight() + 12, cardSound.getBottom() - 40, cardSound.getRight() - tiles[3].getRight() - 28, 28, juce::Justification::centredLeft);
     }
 }
 
@@ -373,7 +486,7 @@ void VoiceSynthEditor::resized()
     themeBtn.setBounds (W - pad - 130, 20, 130, 30);
     cardType = { pad, 68, W - 2 * pad, 82 };
     cardVoice = { pad, cardType.getBottom() + 10, W - 2 * pad, 190 };
-    cardSound = { pad, cardVoice.getBottom() + 10, W - 2 * pad, 150 };
+    cardSound = { pad, cardVoice.getBottom() + 10, W - 2 * pad, 200 };
 
     {
         auto r = cardType.reduced (16, 0).withTrimmedTop (32).withHeight (36);
@@ -389,7 +502,11 @@ void VoiceSynthEditor::resized()
     polyToggle.setBounds (right.getX(), right.getY() + 4, 200, 26);
     volLabel.setBounds (right.getX(), right.getY() + 44, 230, 18);
     volSlider.setBounds (right.getX() - 4, right.getY() + 64, 234, 26);
-    timbreView.setBounds (cardSound.getX() + 16, cardSound.getY() + 34, cardSound.getWidth() - 32 - 250, cardSound.getHeight() - 34 - 32);
+    timbreView.setBounds (cardSound.getX() + 16, cardSound.getY() + 34, cardSound.getWidth() - 32 - 250, 92);
+    for (int i = 0; i < 4; ++i)
+        tiles[i].setBounds (cardSound.getX() + 96 + i * 112, cardSound.getBottom() - 40, 104, 28);
+    playBtn.setBounds (cardVoice.getRight() - 16 - 130 - 8 - 110, cardVoice.getBottom() - 30, 130, 24);
+    origBtn.setBounds (cardVoice.getRight() - 16 - 110, cardVoice.getBottom() - 30, 110, 24);
 
     keyboard.setBounds (pad, cardSound.getBottom() + 12, W - 2 * pad, getHeight() - cardSound.getBottom() - 12 - pad);
 }

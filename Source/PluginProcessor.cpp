@@ -34,7 +34,8 @@ void VoiceSynthProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     work.setSize (2, juce::jmax (samplesPerBlock, 4096));
     engine.prepare (sampleRate);
-    if (audioSound) engine.setSound (audioSound);
+    hostRate.store (sampleRate);
+    if (audioBundle) engine.setSound (audioBundle->sound);
     gainSmooth = juce::Decibels::decibelsToGain (volume->get(), -40.0f);
 }
 
@@ -47,12 +48,15 @@ void VoiceSynthProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         const juce::SpinLock::ScopedTryLockType l (swapLock);
         if (l.isLocked() && hasPending)
         {
-            std::swap (pending, audioSound); // старый звук освободится не в аудиопотоке
+            std::swap (pending, audioBundle); // старый звук освободится не в аудиопотоке
             hasPending = false;
-            engine.setSound (audioSound);
+            engine.setSound (audioBundle->sound);
+            previewNow.store (0);
         }
     }
     engine.setPoly (poly->get());
+    if (const int req = previewReq.exchange (-1); req >= 0) { previewNow.store (req); previewPos = 0.0; }
+    const double outRate = getSampleRate() > 0.0 ? getSampleRate() : 44100.0;
     keyboardState.processNextMidiBuffer (midi, 0, n, true);
 
     const float target = volume->get() <= -39.9f ? 0.0f : juce::Decibels::decibelsToGain (volume->get());
@@ -67,6 +71,31 @@ void VoiceSynthProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             juce::FloatVectorOperations::clear (L, len);
             juce::FloatVectorOperations::clear (R, len);
             engine.render (L, R, len);
+            if (const int pm = previewNow.load(); pm != 0 && audioBundle != nullptr)
+            {
+                const auto& bd = *audioBundle;
+                const bool ph = pm == PreviewPhrase;
+                const size_t total = ph ? bd.phrase.l.size() : bd.orig.size();
+                const double step = (ph ? bd.phrase.rate : bd.origRate) / outRate;
+                for (int i = 0; i < len; ++i)
+                {
+                    const size_t k = (size_t) previewPos;
+                    if (k + 1 >= total) { previewNow.store (0); break; }
+                    const float fr = (float) (previewPos - (double) k);
+                    if (ph)
+                    {
+                        L[i] += bd.phrase.l[k] + (bd.phrase.l[k + 1] - bd.phrase.l[k]) * fr;
+                        R[i] += bd.phrase.r[k] + (bd.phrase.r[k + 1] - bd.phrase.r[k]) * fr;
+                    }
+                    else
+                    {
+                        const float v = 0.9f * (bd.orig[k] + (bd.orig[k + 1] - bd.orig[k]) * fr);
+                        L[i] += v;
+                        R[i] += v;
+                    }
+                    previewPos += step;
+                }
+            }
             float* outL = buffer.getWritePointer (0, a);
             float* outR = stereo ? buffer.getWritePointer (1, a) : nullptr;
             for (int i = 0; i < len; ++i)
@@ -181,23 +210,29 @@ void VoiceSynthProcessor::startAnalysis()
         if (! x.empty() && gen == generation.load())
         {
             const auto p = vs::analyse (x, sr, soundType.load());
-            auto snd = vs::Sound::build (p);
+            auto b = std::make_shared<Bundle>();
+            b->sound = vs::Sound::build (p);
+            if (gen == generation.load()) b->phrase = vs::renderNotes (b->sound, p.phrase, hostRate.load());
+            b->orig = std::move (x);
+            b->origRate = sr;
             if (gen == generation.load())
-                publish (snd, juce::String::fromUTF8 (p.summary.c_str()));
+                publish (b, juce::String::fromUTF8 (p.summary.c_str())
+                              + (p.phrase.empty() ? juce::String() : u8str (" · нот: ") + juce::String ((int) p.phrase.size())));
         }
         --busy;
         sendChangeMessage();
     });
 }
 
-void VoiceSynthProcessor::publish (std::shared_ptr<const vs::Sound> s, const juce::String& st)
+void VoiceSynthProcessor::publish (std::shared_ptr<const Bundle> s, const juce::String& st)
 {
     {
         const juce::ScopedLock l (dataLock);
-        uiSound = s;
+        uiSound = s->sound;
+        uiBundle = s;
         status = st;
     }
-    std::shared_ptr<const vs::Sound> old;
+    std::shared_ptr<const Bundle> old;
     {
         const juce::SpinLock::ScopedLockType l (swapLock);
         old = std::move (pending); // освобождаем вне блокировки
@@ -268,6 +303,48 @@ void VoiceSynthProcessor::stopRecording()
         sourceName = u8str ("Запись с микрофона");
     }
     startAnalysis();
+}
+
+// ---------------- экспорт WAV ----------------
+juce::File VoiceSynthProcessor::exportFolder()
+{
+    auto d = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Voice Synth");
+    d.createDirectory();
+    return d;
+}
+
+juce::File VoiceSynthProcessor::exportWav (int what)
+{
+    std::shared_ptr<const Bundle> b;
+    {
+        const juce::ScopedLock l (dataLock);
+        b = uiBundle;
+    }
+    if (b == nullptr || b->sound == nullptr || ! b->sound->profile.valid) return {};
+    const auto& prof = b->sound->profile;
+    const bool drums = prof.type == vs::Drums;
+    std::vector<vs::NoteEv> notes;
+    juce::String part;
+    switch (what)
+    {
+        case 0: notes = prof.phrase; part = drums ? u8str ("бит") : u8str ("фраза"); break;
+        case 1: notes = { { 0.0f, 1.5f, 60, 0.9f } }; part = u8str ("нота_C5"); break;
+        case 2: notes = { { 0.0f, 0.2f, 36, 1.0f } }; part = u8str ("бочка"); break;
+        case 3: notes = { { 0.0f, 0.2f, 38, 1.0f } }; part = u8str ("малый"); break;
+        default: notes = { { 0.0f, 0.2f, 42, 1.0f } }; part = u8str ("хэт"); break;
+    }
+    if (notes.empty()) return {};
+    const auto r = vs::renderNotes (b->sound, notes, 44100.0, drums ? 0.5f : 1.5f);
+    if (r.l.empty()) return {};
+    const auto bytes = vs::wavBytes (r);
+    const auto name = u8str (vs::typeName (prof.type)) + "_" + part + "_" + juce::Time::getCurrentTime().formatted ("%Y-%m-%d_%H-%M-%S") + ".wav";
+    auto f = exportFolder().getChildFile (name.replaceCharacter (' ', '_'));
+    f.deleteFile();
+    juce::FileOutputStream os (f);
+    if (! os.openedOk()) return {};
+    os.write (bytes.data(), bytes.size());
+    os.flush();
+    return f;
 }
 
 // ---------------- состояние проекта ----------------

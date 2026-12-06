@@ -27,6 +27,23 @@ private:
     VoiceSynthProcessor& proc;
 };
 
+// Плитка экспорта: перетащи в FL (плейлист/Channel rack) или клик = сохранить и показать в папке
+class ExportTile : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    void paint (juce::Graphics&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    juce::String title;
+    std::function<juce::File()> make;
+    std::function<void (const juce::File&)> onSaved;
+
+private:
+    bool dragging = false;
+};
+
 class VoiceSynthEditor : public juce::AudioProcessorEditor,
                          public juce::FileDragAndDropTarget,
                          private juce::ChangeListener,
@@ -54,7 +71,8 @@ private:
     VoiceSynthProcessor& proc;
     Theme::LookAndFeel lnf;
     juce::OwnedArray<juce::TextButton> typeButtons;
-    juce::TextButton openBtn, themeBtn, recordBtn;
+    juce::TextButton openBtn, themeBtn, recordBtn, playBtn, origBtn;
+    ExportTile tiles[4];
     juce::ToggleButton polyToggle;
     juce::Slider volSlider;
     juce::Label volLabel;
@@ -67,6 +85,10 @@ private:
     juce::Rectangle<int> cardType, cardVoice, cardSound;
     bool wasBusy = false, micOk = false, wasRec = false;
     void updateRecordButton();
+    void updatePreviewButtons();
+    int lastPreview = -1;
+    juce::String lastSaved;
+    juce::TooltipWindow tooltipWindow { this, 600 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VoiceSynthEditor)
 };

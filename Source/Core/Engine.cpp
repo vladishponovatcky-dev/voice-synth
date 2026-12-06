@@ -392,3 +392,74 @@ void Engine::render (float* left, float* right, int n)
     }
 }
 }
+
+namespace vs
+{
+Rendered renderNotes (std::shared_ptr<const Sound> s, const std::vector<NoteEv>& notes, double sr, float tail)
+{
+    Rendered out;
+    out.rate = sr;
+    if (! s || ! s->profile.valid || notes.empty()) return out;
+    struct Ev { double t; bool on; int note; float vel; };
+    std::vector<Ev> ev;
+    double end = 0.0;
+    for (auto& n : notes)
+    {
+        ev.push_back ({ n.start, true, n.note, n.vel });
+        ev.push_back ({ n.start + n.len, false, n.note, 0.0f });
+        end = std::max (end, (double) (n.start + n.len));
+    }
+    std::stable_sort (ev.begin(), ev.end(), [] (const Ev& a, const Ev& b) { return a.t < b.t || (a.t == b.t && ! a.on && b.on); });
+    Engine e;
+    e.prepare (sr);
+    e.setSound (s);
+    e.setPoly (s->profile.type == Drums ? true : s->style.poly);
+    const float rel = s->profile.type == Drums ? 1.0f : s->release * 1.5f;
+    const size_t total = (size_t) ((end + tail + rel) * sr);
+    out.l.assign (total, 0.0f);
+    out.r.assign (total, 0.0f);
+    const int blk = 32;
+    size_t ei = 0;
+    for (size_t i = 0; i < total; i += blk)
+    {
+        const double t = (double) i / sr;
+        while (ei < ev.size() && ev[ei].t <= t)
+        {
+            if (ev[ei].on) e.noteOn (ev[ei].note, ev[ei].vel); else e.noteOff (ev[ei].note);
+            ++ei;
+        }
+        e.render (&out.l[i], &out.r[i], (int) std::min<size_t> (blk, total - i));
+    }
+    float pk = 0.0f;
+    for (size_t i = 0; i < total; ++i) pk = std::max (pk, std::max (std::abs (out.l[i]), std::abs (out.r[i])));
+    if (pk < 1e-6f) { out.l.clear(); out.r.clear(); return out; }
+    size_t last = total;
+    while (last > 0 && std::abs (out.l[last - 1]) < pk * 1e-4f && std::abs (out.r[last - 1]) < pk * 1e-4f) --last;
+    out.l.resize (last);
+    out.r.resize (last);
+    const float g = 0.89f / pk;
+    for (size_t i = 0; i < last; ++i) { out.l[i] *= g; out.r[i] *= g; }
+    return out;
+}
+
+std::vector<unsigned char> wavBytes (const Rendered& r)
+{
+    const uint32_t n = (uint32_t) r.l.size(), rate = (uint32_t) (r.rate + 0.5);
+    const uint32_t dataBytes = n * 2 * 3;
+    std::vector<unsigned char> b;
+    b.reserve (44 + dataBytes);
+    auto u32 = [&] (uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back ((unsigned char) (v >> (8 * i))); };
+    auto u16 = [&] (uint16_t v) { b.push_back ((unsigned char) v); b.push_back ((unsigned char) (v >> 8)); };
+    auto tag = [&] (const char* t) { for (int i = 0; i < 4; ++i) b.push_back ((unsigned char) t[i]); };
+    tag ("RIFF"); u32 (36 + dataBytes); tag ("WAVE");
+    tag ("fmt "); u32 (16); u16 (1); u16 (2); u32 (rate); u32 (rate * 6); u16 (6); u16 (24);
+    tag ("data"); u32 (dataBytes);
+    for (uint32_t i = 0; i < n; ++i)
+        for (float v : { r.l[i], r.r[i] })
+        {
+            const int32_t s = (int32_t) std::lround (std::clamp (v, -1.0f, 1.0f) * 8388607.0f);
+            b.push_back ((unsigned char) s); b.push_back ((unsigned char) (s >> 8)); b.push_back ((unsigned char) (s >> 16));
+        }
+    return b;
+}
+}

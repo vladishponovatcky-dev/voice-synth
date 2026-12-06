@@ -166,6 +166,36 @@ int main()
             CHECK (fin && rms > 0.005f && peak < 1.5f, "drum note %d rms %.3f peak %.3f", n, rms, peak);
         }
     }
+    // 5. Мелодия из голоса: A3 C4 E4 по 0.4 с с паузами -> 3 ноты, рендер и WAV
+    {
+        std::vector<float> x;
+        for (float hz : { 220.0f, 261.63f, 329.63f })
+        {
+            auto v = voice (hz, 0.4f, 0.0f, 0.02f);
+            x.insert (x.end(), v.begin(), v.end());
+            x.insert (x.end(), (size_t) (0.15 * SR), 0.0f);
+        }
+        auto p = analyse (x, SR, Keys);
+        std::string notes;
+        for (auto& n : p.phrase) notes += std::to_string (n.note) + " ";
+        CHECK (p.phrase.size() == 3 && p.phrase[0].note == 57 && p.phrase[1].note == 60 && p.phrase[2].note == 64, "phrase notes %s", notes.c_str());
+        if (! p.phrase.empty()) CHECK (std::abs (p.phrase[1].start - 0.55f) < 0.06f && std::abs (p.phrase[1].len - 0.4f) < 0.12f, "note2 at %.2f len %.2f", p.phrase[1].start, p.phrase[1].len);
+        auto snd = Sound::build (p);
+        auto r = renderNotes (snd, p.phrase, 48000.0);
+        float rms, peak; bool fin;
+        stats (r.l, rms, peak, fin);
+        CHECK (fin && r.l.size() > 48000 && peak > 0.85f && peak < 0.9f, "phrase render %.2f s peak %.2f", r.l.size() / 48000.0, peak);
+        auto w = wavBytes (r);
+        CHECK (w.size() == 44 + r.l.size() * 6 && w[0] == 'R' && w[8] == 'W', "wav bytes %zu", w.size());
+        auto one = renderNotes (snd, { { 0.0f, 1.5f, 60, 0.9f } }, 44100.0);
+        CHECK (one.l.size() > 44100, "one-shot %.2f s", one.l.size() / 44100.0);
+    }
+    // 6. Драмы -> фраза из ударов
+    {
+        auto x = voice (220.0f, 0.3f, 0.0f, 0.005f);
+        auto p = analyse (x, SR, Drums);
+        CHECK (! p.phrase.empty(), "drum phrase %zu", p.phrase.size());
+    }
     // 4. Тишина и короткий файл
     {
         CHECK (! analyse (std::vector<float> (44100, 0.0f), SR, Lead).valid, "silence rejected");

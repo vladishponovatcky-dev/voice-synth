@@ -6,6 +6,15 @@
 #include "Core/Engine.h"
 #include "Link.h"
 
+// Всё, что нужно аудиопотоку после анализа: звук + готовое прослушивание + оригинал
+struct Bundle
+{
+    std::shared_ptr<const vs::Sound> sound;
+    vs::Rendered phrase;
+    std::vector<float> orig;
+    double origRate = 44100.0;
+};
+
 class VoiceSynthProcessor : public juce::AudioProcessor, public juce::ChangeBroadcaster
 {
 public:
@@ -49,6 +58,14 @@ public:
     float micLevel() const;
     double recordedSeconds() const;
 
+    // ---- прослушивание и экспорт ----
+    enum { PreviewStop = 0, PreviewPhrase = 1, PreviewOriginal = 2 };
+    void preview (int mode) { previewReq.store (mode); }
+    int previewMode() const { return previewNow.load(); }
+    // what: 0 фраза/бит, 1 нота C5, 2 бочка, 3 малый, 4 хэт. Возвращает файл WAV (или пустой File).
+    juce::File exportWav (int what);
+    static juce::File exportFolder();
+
     juce::AudioParameterFloat* volume = nullptr;
     juce::AudioParameterBool* poly = nullptr;
     juce::MidiKeyboardState keyboardState;
@@ -56,7 +73,7 @@ public:
 
 private:
     void startAnalysis();
-    void publish (std::shared_ptr<const vs::Sound> s, const juce::String& status);
+    void publish (std::shared_ptr<const Bundle> b, const juce::String& status);
     void setStatus (const juce::String& s);
 
     juce::ThreadPool pool { 1 };
@@ -69,9 +86,13 @@ private:
     double sourceRate = 44100.0;
     juce::String sourceName, status;
     std::shared_ptr<const vs::Sound> uiSound;
+    std::shared_ptr<const Bundle> uiBundle;
 
     juce::SpinLock swapLock; // передача звука в аудиопоток без аллокаций
-    std::shared_ptr<const vs::Sound> pending, audioSound;
+    std::shared_ptr<const Bundle> pending, audioBundle;
+    std::atomic<int> previewReq { -1 }, previewNow { 0 };
+    double previewPos = 0.0;
+    std::atomic<double> hostRate { 44100.0 };
     bool hasPending = false;
 
     vlink::Link link;

@@ -41,6 +41,11 @@ struct Sound
     static std::shared_ptr<Sound> build (const Profile& p);
 };
 
+// Офлайн-рендер нот готовым звуком (прослушивание и экспорт WAV)
+struct Rendered { std::vector<float> l, r; double rate = 44100.0; };
+Rendered renderNotes (std::shared_ptr<const Sound> s, const std::vector<NoteEv>& notes, double sr, float tail = 1.5f);
+std::vector<unsigned char> wavBytes (const Rendered& r); // 24 бит стерео
+
 class Engine
 {
 public:
