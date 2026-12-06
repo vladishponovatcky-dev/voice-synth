@@ -504,12 +504,19 @@ void VoiceSynthEditor::openSynthWindow()
 {
     auto* inst = proc.slot.getInstance();
     if (inst == nullptr) return;
-    if (synthWin != nullptr) { synthWin->toFront (true); return; }
+    if (synthWin != nullptr)
+    {
+        if (synthWin->isMinimised()) synthWin->setMinimised (false);
+        else if (synthWin->isActiveWindow()) { synthWin.reset(); updateExtButtons(); return; } // повторное нажатие закрывает
+        synthWin->toFront (true);
+        return;
+    }
     juce::Component::SafePointer<VoiceSynthEditor> safe (this);
     synthWin = std::make_unique<SynthWindow> (*inst, [safe]
     {
-        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->synthWin.reset(); });
+        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->synthWin.reset(); safe->updateExtButtons(); } });
     });
+    updateExtButtons();
 }
 
 void VoiceSynthEditor::updateExtButtons()
@@ -519,6 +526,7 @@ void VoiceSynthEditor::updateExtButtons()
     const auto snd = proc.getSound();
     const bool voiceOk = snd != nullptr && snd->profile.valid;
     winBtn.setEnabled (ext);
+    winBtn.setButtonText (synthWin != nullptr ? u ("Показать синт") : u ("Окно синта"));
     matchBtn.setButtonText (run ? u ("Стоп") : u ("Подобрать под голос"));
     Theme::setStyle (matchBtn, "primary");
     Theme::setIcon (matchBtn, run ? "stop" : "play");
@@ -621,7 +629,7 @@ void VoiceSynthEditor::paint (juce::Graphics& g)
     g.drawText ("VOICE SYNTH", 0, 14, getWidth(), 28, juce::Justification::centred);
     g.setColour (Theme::dim);
     g.setFont (Theme::font (12.0f));
-    g.drawText (u ("напой звук — играй им с MIDI-клавиатуры  ·  v0.4"), 0, 42, getWidth(), 16, juce::Justification::centred);
+    g.drawText (u ("напой звук — играй им с MIDI-клавиатуры  ·  v0.4.1"), 0, 42, getWidth(), 16, juce::Justification::centred);
 
     for (auto c : { cardType, cardVoice, cardSound, cardExt }) Theme::drawCard (g, c.toFloat());
     sectionTitle (g, cardExt.withWidth (400), u ("4. Синтезатор (Serum 2, Pigments...)"));

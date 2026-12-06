@@ -235,7 +235,8 @@ void SynthSlot::restoreState (const juce::XmlElement& e)
 
 // ================= Окно синта =================
 SynthWindow::SynthWindow (juce::AudioPluginInstance& p, std::function<void()> onClose)
-    : juce::DocumentWindow (p.getName(), juce::Colour (0xff22252b), juce::DocumentWindow::closeButton), closeFn (std::move (onClose))
+    : juce::DocumentWindow (p.getName(), juce::Colour (0xff22252b), juce::DocumentWindow::minimiseButton | juce::DocumentWindow::closeButton),
+      closeFn (std::move (onClose))
 {
     setUsingNativeTitleBar (true);
     if (auto* ed = p.createEditorIfNeeded()) setContentOwned (ed, true);
@@ -245,8 +246,16 @@ SynthWindow::SynthWindow (juce::AudioPluginInstance& p, std::function<void()> on
         gen->setSize (500, 400);
         setContentOwned (gen, true);
     }
-    setAlwaysOnTop (true);
+    // обычное окно: не «поверх всех», можно свернуть и закрыть; заголовок всегда на экране
+    setAlwaysOnTop (false);
     setResizable (false, false);
-    centreWithSize (getWidth(), getHeight());
+    auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr
+                    ? juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea
+                    : juce::Rectangle<int> (0, 0, 1280, 720);
+    auto b = getBounds().withCentre (area.getCentre());
+    b.setX (juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - b.getWidth()), b.getX()));
+    b.setY (juce::jlimit (area.getY(), juce::jmax (area.getY(), area.getBottom() - b.getHeight()), b.getY()));
+    setBounds (b);
     setVisible (true);
+    toFront (true);
 }
