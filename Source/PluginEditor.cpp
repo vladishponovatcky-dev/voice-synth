@@ -13,7 +13,7 @@ juce::Colour drumColour (int cls)
 void sectionTitle (juce::Graphics& g, juce::Rectangle<int> card, const juce::String& t)
 {
     g.setColour (Theme::dim);
-    g.setFont (Theme::fontBold (11.5f));
+    g.setFont (Theme::spaced (11.0f));
     g.drawText (t.toUpperCase(), card.getX() + 16, card.getY() + 10, card.getWidth() - 32, 16, juce::Justification::centredLeft);
 }
 }
@@ -61,7 +61,7 @@ void VoiceView::paint (juce::Graphics& g)
     const auto area = r.reduced (12.0f, 10.0f);
     const float cy = area.getCentreY(), hh = area.getHeight() * 0.5f;
     const float bw = area.getWidth() / (float) pk.size();
-    g.setColour (Theme::accent.withAlpha (busy ? 0.35f : 0.85f));
+    g.setGradientFill (juce::ColourGradient (Theme::accent.withAlpha (busy ? 0.35f : 0.95f), area.getX(), cy, juce::Colour (0xff1f5fd6).withAlpha (busy ? 0.3f : 0.8f), area.getX(), area.getY(), true));
     for (size_t i = 0; i < pk.size(); ++i)
     {
         const float h = juce::jmax (1.0f, pk[i] * hh);
@@ -129,50 +129,80 @@ void TimbreView::paint (juce::Graphics& g)
         }
         return;
     }
-    // гармоники
-    const float half = r.getWidth() * 0.5f;
-    auto hr = juce::Rectangle<float> (r.getX(), r.getY(), half - 8.0f, r.getHeight());
-    auto wr = juce::Rectangle<float> (r.getX() + half + 8.0f, r.getY(), half - 8.0f, r.getHeight());
-    for (auto* box : { &hr, &wr })
+    // светящийся круг: кадры тембра голоса как кольца + гармоники справа
+    const float d = r.getHeight();
+    auto orb = juce::Rectangle<float> (r.getX(), r.getY(), d, d).reduced (4.0f);
+    auto hr = juce::Rectangle<float> (orb.getRight() + 18.0f, r.getY() + 6.0f, r.getRight() - orb.getRight() - 18.0f, r.getHeight() - 12.0f);
     {
-        g.setColour (Theme::field);
-        g.fillRoundedRectangle (*box, 10.0f);
+        const auto c = orb.getCentre();
+        const float R = orb.getWidth() * 0.5f;
+        // корпус-ободок
+        juce::Path rim; rim.addEllipse (orb);
+        juce::DropShadow (juce::Colours::black.withAlpha (0.8f), 14, { 0, 5 }).drawForPath (g, rim);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3f47), orb.getX(), orb.getY(), juce::Colour (0xff0c0d10), orb.getRight(), orb.getBottom(), false));
+        g.fillEllipse (orb);
+        juce::Path glow;
+        glow.addCentredArc (c.x, c.y, R - 3.0f, R - 3.0f, 0.0f, -1.1f, 1.1f, true);
+        juce::DropShadow (Theme::accent.withAlpha (0.7f), 8, {}).drawForPath (g, glow);
+        g.setColour (Theme::accent.withAlpha (0.9f));
+        g.strokePath (glow, juce::PathStrokeType (1.6f));
+        // экран
+        auto scr = orb.reduced (R * 0.13f);
+        const float Rs = scr.getWidth() * 0.5f;
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff10263a), c.x, c.y - Rs * 0.4f, juce::Colour (0xff04070b), c.x, c.y + Rs, true));
+        g.fillEllipse (scr);
+        if (snd->wt.frames > 0)
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            juce::Path clip; clip.addEllipse (scr);
+            g.reduceClipRegion (clip);
+            const int F = snd->wt.frames, pts = 160;
+            for (int f = 0; f < F; ++f)
+            {
+                const float* t = snd->wt.table (f, 0);
+                const float k = (float) f / (float) juce::jmax (1, F - 1);
+                juce::Path ring;
+                for (int i = 0; i <= pts; ++i)
+                {
+                    const float th = juce::MathConstants<float>::twoPi * (float) i / (float) pts;
+                    const float v = t[(i % pts) * vs::Wavetable::N / pts];
+                    const float rad = Rs * (0.22f + 0.5f * k) + v * Rs * 0.22f;
+                    const float x = c.x + std::cos (th + k * 1.4f) * rad, y = c.y + std::sin (th + k * 1.4f) * rad;
+                    if (i == 0) ring.startNewSubPath (x, y); else ring.lineTo (x, y);
+                }
+                ring.closeSubPath();
+                const auto col = juce::Colour (0xff1f5fd6).interpolatedWith (Theme::accent, k).interpolatedWith (juce::Colours::white, k * k * 0.5f);
+                g.setColour (col.withAlpha (0.25f + 0.5f * k));
+                g.strokePath (ring, juce::PathStrokeType (1.4f + k));
+            }
+            // блик
+            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.12f), c.x, scr.getY(), juce::Colours::transparentWhite, c.x, c.y, false));
+            g.fillEllipse (scr.withHeight (Rs));
+        }
+        g.setColour (juce::Colours::black.withAlpha (0.8f));
+        g.drawEllipse (scr, 1.5f);
     }
     g.setColour (Theme::dim);
-    g.setFont (Theme::font (12.0f));
-    g.drawText (u ("Гармоники"), hr.reduced (10.0f, 6.0f), juce::Justification::topLeft);
-    g.drawText (u ("Форма волны"), wr.reduced (10.0f, 6.0f), juce::Justification::topLeft);
+    g.setFont (Theme::spaced (10.5f));
+    g.drawText (u ("ГАРМОНИКИ"), hr.withHeight (14.0f), juce::Justification::topLeft);
     const auto& tp = p.tone;
     if (! tp.frames.empty())
     {
         const auto& fr = tp.frames[tp.frames.size() / 2];
         const int nb = 32;
-        auto ba = hr.reduced (12.0f, 8.0f).withTrimmedTop (16.0f);
+        auto ba = hr.withTrimmedTop (20.0f).withTrimmedBottom (4.0f);
         const float bw = ba.getWidth() / (float) nb;
         float mx = 1e-6f;
         for (int k = 0; k < nb; ++k) mx = juce::jmax (mx, fr[(size_t) k]);
-        g.setColour (Theme::accent);
+        g.setColour (juce::Colour (0xff0f1114));
+        g.fillRoundedRectangle (ba.expanded (4.0f), 6.0f);
         for (int k = 0; k < nb; ++k)
         {
-            const float h = fr[(size_t) k] / mx * ba.getHeight();
-            g.fillRoundedRectangle (ba.getX() + (float) k * bw + 1.0f, ba.getBottom() - h, bw - 2.0f, h, 1.5f);
+            const float h = juce::jmax (1.5f, fr[(size_t) k] / mx * ba.getHeight());
+            juce::Rectangle<float> bar (ba.getX() + (float) k * bw + 1.0f, ba.getBottom() - h, bw - 2.0f, h);
+            g.setGradientFill (juce::ColourGradient (Theme::accent, bar.getX(), bar.getY(), juce::Colour (0xff1f5fd6), bar.getX(), ba.getBottom(), false));
+            g.fillRoundedRectangle (bar, 1.5f);
         }
-    }
-    if (snd->wt.frames > 0)
-    {
-        const float* t = snd->wt.table (snd->wt.frames / 2, 0);
-        auto wa = wr.reduced (12.0f, 8.0f).withTrimmedTop (16.0f);
-        juce::Path path;
-        const int pts = 256;
-        for (int i = 0; i <= pts; ++i)
-        {
-            const float v = t[i * vs::Wavetable::N / pts];
-            const float x = wa.getX() + wa.getWidth() * (float) i / (float) pts;
-            const float y = wa.getCentreY() - v * wa.getHeight() * 0.5f;
-            if (i == 0) path.startNewSubPath (x, y); else path.lineTo (x, y);
-        }
-        g.setColour (Theme::accent);
-        g.strokePath (path, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 }
 
@@ -231,7 +261,8 @@ VoiceSynthEditor::VoiceSynthEditor (VoiceSynthProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
       keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
-    Theme::apply (proc.darkTheme);
+    proc.darkTheme = true; // дизайн «железо» — только тёмный
+    Theme::apply (true);
     lnf.refresh();
     setLookAndFeel (&lnf);
 
@@ -279,19 +310,22 @@ VoiceSynthEditor::VoiceSynthEditor (VoiceSynthProcessor& p)
 
     Theme::setStyle (themeBtn, "ghost");
     themeBtn.onClick = [this] { proc.darkTheme = ! proc.darkTheme; applyTheme(); };
-    addAndMakeVisible (themeBtn);
+    addChildComponent (themeBtn); // тема одна, кнопка скрыта
 
     polyToggle.setButtonText (u ("Полифония"));
     polyToggle.setTooltip (u ("Вкл — можно играть аккорды. Выкл — одна нота с плавным переходом (легато)."));
     polyAttach = std::make_unique<juce::ButtonParameterAttachment> (*proc.poly, polyToggle);
     addAndMakeVisible (polyToggle);
 
-    volSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-    volSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 20);
+    volSlider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    volSlider.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+    volSlider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 18);
     volAttach = std::make_unique<juce::SliderParameterAttachment> (*proc.volume, volSlider);
     addAndMakeVisible (volSlider);
-    volLabel.setText (u ("Громкость"), juce::dontSendNotification);
-    volLabel.setFont (Theme::fontMed (13.0f));
+    volLabel.setText (u ("ГРОМКОСТЬ"), juce::dontSendNotification);
+    volLabel.setFont (Theme::spaced (10.5f));
+    volLabel.setJustificationType (juce::Justification::centred);
+    volLabel.setColour (juce::Label::textColourId, Theme::dim);
     addAndMakeVisible (volLabel);
 
     voiceView.onClick = [this] { if (! proc.isBusy() && ! proc.isRecording()) openFile(); };
@@ -334,7 +368,7 @@ VoiceSynthEditor::VoiceSynthEditor (VoiceSynthProcessor& p)
     addAndMakeVisible (clearBtn);
 
     proc.addChangeListener (this);
-    setSize (840, 760);
+    setSize (840, 800);
     applyTheme();
     startTimerHz (15);
 }
@@ -566,13 +600,28 @@ void VoiceSynthEditor::filesDropped (const juce::StringArray& files, int, int)
 
 void VoiceSynthEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (Theme::bg);
+    // корпус: тёмный металл с лёгкой шлифовкой
+    const auto bounds = getLocalBounds().toFloat();
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff22252b), 0.0f, 0.0f, juce::Colour (0xff0e0f12), 0.0f, bounds.getBottom(), false));
+    g.fillAll();
+    {
+        juce::Random rnd (7);
+        for (int i = 0; i < 260; ++i)
+        {
+            const float y = rnd.nextFloat() * bounds.getHeight();
+            g.setColour (juce::Colours::white.withAlpha (0.008f + rnd.nextFloat() * 0.012f));
+            g.drawHorizontalLine ((int) y, 0.0f, bounds.getWidth());
+        }
+    }
+    const juce::Point<float> screws[] = { { 14.0f, 14.0f }, { bounds.getRight() - 14.0f, 14.0f },
+                                          { 14.0f, bounds.getBottom() - 14.0f }, { bounds.getRight() - 14.0f, bounds.getBottom() - 14.0f } };
+    for (auto pt : screws) Theme::drawScrew (g, pt.x, pt.y);
     g.setColour (Theme::text);
-    g.setFont (Theme::fontBold (21.0f));
-    g.drawText ("Voice Synth", 24, 16, 300, 26, juce::Justification::centredLeft);
+    g.setFont (Theme::fontBold (22.0f).withExtraKerningFactor (0.45f));
+    g.drawText ("VOICE SYNTH", 0, 14, getWidth(), 28, juce::Justification::centred);
     g.setColour (Theme::dim);
-    g.setFont (Theme::font (13.0f));
-    g.drawText (u ("Напой звук — играй им с MIDI-клавиатуры · v0.3.1"), 24, 40, 420, 18, juce::Justification::centredLeft);
+    g.setFont (Theme::font (12.0f));
+    g.drawText (u ("напой звук — играй им с MIDI-клавиатуры  ·  v0.4"), 0, 42, getWidth(), 16, juce::Justification::centred);
 
     for (auto c : { cardType, cardVoice, cardSound, cardExt }) Theme::drawCard (g, c.toFloat());
     sectionTitle (g, cardExt.withWidth (400), u ("4. Синтезатор (Serum 2, Pigments...)"));
@@ -641,7 +690,7 @@ void VoiceSynthEditor::resized()
     themeBtn.setBounds (W - pad - 130, 20, 130, 30);
     cardType = { pad, 68, W - 2 * pad, 82 };
     cardVoice = { pad, cardType.getBottom() + 10, W - 2 * pad, 190 };
-    cardSound = { pad, cardVoice.getBottom() + 10, W - 2 * pad, 200 };
+    cardSound = { pad, cardVoice.getBottom() + 10, W - 2 * pad, 240 };
 
     {
         auto r = cardType.reduced (16, 0).withTrimmedTop (32).withHeight (36);
@@ -654,10 +703,10 @@ void VoiceSynthEditor::resized()
     voiceView.setBounds (cardVoice.getX() + 16, cardVoice.getY() + 38, cardVoice.getWidth() - 32, cardVoice.getHeight() - 38 - 34);
 
     auto right = juce::Rectangle<int> (cardSound.getRight() - 16 - 230, cardSound.getY() + 34, 230, cardSound.getHeight() - 44);
-    polyToggle.setBounds (right.getX(), right.getY() + 4, 200, 26);
-    volLabel.setBounds (right.getX(), right.getY() + 44, 230, 18);
-    volSlider.setBounds (right.getX() - 4, right.getY() + 64, 234, 26);
-    timbreView.setBounds (cardSound.getX() + 16, cardSound.getY() + 34, cardSound.getWidth() - 32 - 250, 92);
+    polyToggle.setBounds (right.getX() + 40, right.getY() + 2, 170, 26);
+    volSlider.setBounds (right.getX() + 70, right.getY() + 36, 90, 96);
+    volLabel.setBounds (right.getX() + 40, right.getY() + 134, 150, 16);
+    timbreView.setBounds (cardSound.getX() + 16, cardSound.getY() + 34, cardSound.getWidth() - 32 - 250, 140);
     for (int i = 0; i < 4; ++i)
         tiles[i].setBounds (cardSound.getX() + 96 + i * 112, cardSound.getBottom() - 40, 104, 28);
     playBtn.setBounds (cardVoice.getRight() - 16 - 130 - 8 - 110, cardVoice.getBottom() - 30, 130, 24);
