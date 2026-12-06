@@ -54,7 +54,7 @@ private:
     VoiceSynthProcessor& proc;
     Theme::LookAndFeel lnf;
     juce::OwnedArray<juce::TextButton> typeButtons;
-    juce::TextButton openBtn, themeBtn;
+    juce::TextButton openBtn, themeBtn, recordBtn;
     juce::ToggleButton polyToggle;
     juce::Slider volSlider;
     juce::Label volLabel;
@@ -65,7 +65,8 @@ private:
     std::unique_ptr<juce::ButtonParameterAttachment> polyAttach;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> cardType, cardVoice, cardSound;
-    bool wasBusy = false;
+    bool wasBusy = false, micOk = false, wasRec = false;
+    void updateRecordButton();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VoiceSynthEditor)
 };

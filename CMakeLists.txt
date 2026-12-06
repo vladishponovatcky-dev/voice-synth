@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(VoiceSynth VERSION 0.1.0)
+project(VoiceSynth VERSION 0.2.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,4 +52,30 @@ endif()
 
 target_link_libraries(VoiceSynth
     PRIVATE juce::juce_audio_utils juce::juce_audio_formats
+    PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+
+# Voice Synth Mic: эффект на канал микшера с микрофоном (FL не подаёт звук в инструменты)
+juce_add_plugin(VoiceSynthMic
+    COMPANY_NAME "Vladislav"
+    PLUGIN_MANUFACTURER_CODE Vlad
+    PLUGIN_CODE VcMc
+    PRODUCT_NAME "Voice Synth Mic"
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Fx Tools
+    FORMATS VST3)
+target_sources(VoiceSynthMic PRIVATE Source/Mic/MicPlugin.cpp)
+target_include_directories(VoiceSynthMic PRIVATE Source)
+target_compile_definitions(VoiceSynthMic PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0)
+if(MSVC)
+    target_compile_options(VoiceSynthMic PRIVATE /utf-8)
+endif()
+target_link_libraries(VoiceSynthMic
+    PRIVATE juce::juce_audio_utils
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)

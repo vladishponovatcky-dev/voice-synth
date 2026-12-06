@@ -14,8 +14,14 @@ jobs:
       - name: Configure
         run: cmake -B build -A x64
       - name: Build
-        run: cmake --build build --config Release --target VoiceSynth_VST3
+        run: cmake --build build --config Release --target VoiceSynth_VST3 VoiceSynthMic_VST3
+      - name: Collect
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item -Recurse "build/VoiceSynth_artefacts/Release/VST3/Voice Synth.vst3" dist/
+          Copy-Item -Recurse "build/VoiceSynthMic_artefacts/Release/VST3/Voice Synth Mic.vst3" dist/
       - uses: actions/upload-artifact@v4
         with:
           name: VoiceSynth-VST3
-          path: build/VoiceSynth_artefacts/Release/VST3/
+          path: dist/

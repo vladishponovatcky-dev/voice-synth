@@ -4,6 +4,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Core/Analyzer.h"
 #include "Core/Engine.h"
+#include "Link.h"
 
 class VoiceSynthProcessor : public juce::AudioProcessor, public juce::ChangeBroadcaster
 {
@@ -40,6 +41,14 @@ public:
     juce::String getSourceName() const;
     bool isBusy() const { return busy.load() > 0; }
 
+    // ---- запись с микрофона через «Voice Synth Mic» ----
+    void startRecording();
+    void stopRecording();
+    bool isRecording() const;
+    bool micConnected();        // вызывать из UI-таймера
+    float micLevel() const;
+    double recordedSeconds() const;
+
     juce::AudioParameterFloat* volume = nullptr;
     juce::AudioParameterBool* poly = nullptr;
     juce::MidiKeyboardState keyboardState;
@@ -64,6 +73,10 @@ private:
     juce::SpinLock swapLock; // передача звука в аудиопоток без аллокаций
     std::shared_ptr<const vs::Sound> pending, audioSound;
     bool hasPending = false;
+
+    vlink::Link link;
+    juce::int64 lastBeat = -1;
+    juce::uint32 lastBeatChange = 0;
 
     vs::Engine engine;
     juce::AudioBuffer<float> work;

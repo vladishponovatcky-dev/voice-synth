@@ -1,7 +1,11 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
-namespace { constexpr double kMaxSeconds = 20.0; }
+namespace
+{
+constexpr double kMaxSeconds = 20.0;
+juce::String u8str (const char* s) { return juce::String::fromUTF8 (s); }
+}
 
 VoiceSynthProcessor::VoiceSynthProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
@@ -17,6 +21,7 @@ VoiceSynthProcessor::~VoiceSynthProcessor()
 {
     ++generation;
     pool.removeAllJobs (true, 10000);
+    if (link.header != nullptr) link.header->armed.store (0);
 }
 
 bool VoiceSynthProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -199,6 +204,69 @@ void VoiceSynthProcessor::publish (std::shared_ptr<const vs::Sound> s, const juc
         pending = std::move (s);
         hasPending = true;
     }
+}
+
+// ---------------- запись с микрофона ----------------
+void VoiceSynthProcessor::startRecording()
+{
+    if (! link.open()) { setStatus (u8str ("Не удалось открыть связь с микрофоном")); sendChangeMessage(); return; }
+    link.header->armed.store (0);
+    link.header->count.store (0);
+    link.header->armed.store (1);
+    setStatus (u8str ("Запись... пой, потом нажми «Стоп»"));
+    sendChangeMessage();
+}
+
+bool VoiceSynthProcessor::isRecording() const { return link.header != nullptr && link.header->armed.load() != 0; }
+float VoiceSynthProcessor::micLevel() const { return link.header != nullptr ? link.header->level.load() : 0.0f; }
+
+double VoiceSynthProcessor::recordedSeconds() const
+{
+    if (link.header == nullptr) return 0.0;
+    return (double) link.header->count.load() / juce::jmax (8000.0, link.header->sampleRate.load());
+}
+
+bool VoiceSynthProcessor::micConnected()
+{
+    if (! link.open()) return false;
+    const auto b = link.header->heartbeat.load();
+    const auto now = juce::Time::getMillisecondCounter();
+    if (lastBeat < 0) { lastBeat = b; return false; }
+    if (b != lastBeat) { lastBeat = b; lastBeatChange = now; }
+    return lastBeatChange != 0 && now - lastBeatChange < 700;
+}
+
+void VoiceSynthProcessor::stopRecording()
+{
+    if (link.header == nullptr) return;
+    link.header->armed.store (0);
+    const double sr = link.header->sampleRate.load();
+    const auto cnt = (size_t) juce::jlimit<juce::int64> (0, vlink::kCapacity, link.header->count.load());
+    std::vector<float> x (link.data, link.data + cnt);
+    // обрезать тишину по краям
+    float pk = 0.0f;
+    for (auto v : x) pk = juce::jmax (pk, std::abs (v));
+    if (pk < 0.003f || x.size() < (size_t) (sr * 0.1))
+    {
+        setStatus (u8str ("Запись пустая: проверь, что Voice Synth Mic стоит на канале микшера с микрофоном"));
+        sendChangeMessage();
+        return;
+    }
+    size_t a = 0, b = x.size();
+    while (a < b && std::abs (x[a]) < 0.03f * pk) ++a;
+    while (b > a && std::abs (x[b - 1]) < 0.03f * pk) --b;
+    const size_t padN = (size_t) (sr * 0.05);
+    a = a > padN ? a - padN : 0;
+    b = juce::jmin (x.size(), b + padN);
+    std::vector<float> trimmed (x.begin() + (long) a, x.begin() + (long) b);
+    if (trimmed.size() > (size_t) (sr * kMaxSeconds)) trimmed.resize ((size_t) (sr * kMaxSeconds));
+    {
+        const juce::ScopedLock l (dataLock);
+        source = std::move (trimmed);
+        sourceRate = sr;
+        sourceName = u8str ("Запись с микрофона");
+    }
+    startAnalysis();
 }
 
 // ---------------- состояние проекта ----------------

@@ -24,6 +24,19 @@ void VoiceView::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat();
     g.setColour (dragHover ? Theme::accentSoft : Theme::field);
     g.fillRoundedRectangle (r, 10.0f);
+    if (proc.isRecording())
+    {
+        g.setColour (Theme::removeCol);
+        g.setFont (Theme::fontBold (16.0f));
+        g.drawText (u ("● Запись  ") + juce::String (proc.recordedSeconds(), 1) + u (" с из 20"), r.withTrimmedBottom (r.getHeight() * 0.3f), juce::Justification::centred);
+        const float lvl = juce::jlimit (0.0f, 1.0f, proc.micLevel());
+        auto bar = juce::Rectangle<float> (r.getCentreX() - 160.0f, r.getCentreY() + 14.0f, 320.0f, 10.0f);
+        g.setColour (Theme::faint.withAlpha (0.5f));
+        g.fillRoundedRectangle (bar, 5.0f);
+        g.setColour (lvl > 0.95f ? Theme::removeCol : Theme::addCol);
+        g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * std::sqrt (lvl)), 5.0f);
+        return;
+    }
     auto snd = proc.getSound();
     const bool busy = proc.isBusy();
     if (snd == nullptr || ! snd->profile.valid || snd->profile.peaks.empty())
@@ -37,7 +50,7 @@ void VoiceView::paint (juce::Graphics& g)
         g.fillPath (dashed);
         g.setColour (Theme::text);
         g.setFont (Theme::fontMed (15.0f));
-        g.drawText (busy ? u ("Обработка...") : u ("Перетащи сюда запись голоса"), r.withTrimmedBottom (r.getHeight() * 0.25f), juce::Justification::centred);
+        g.drawText (busy ? u ("Обработка...") : u ("Нажми «Записать голос» или перетащи сюда файл"), r.withTrimmedBottom (r.getHeight() * 0.25f), juce::Justification::centred);
         g.setColour (Theme::dim);
         g.setFont (Theme::font (13.0f));
         g.drawText (u ("wav, mp3, flac, ogg, aiff · до 20 секунд · или нажми, чтобы выбрать файл"),
@@ -179,9 +192,19 @@ VoiceSynthEditor::VoiceSynthEditor (VoiceSynthProcessor& p)
         addAndMakeVisible (b);
     }
     openBtn.setButtonText (u ("Открыть файл..."));
-    Theme::setStyle (openBtn, "primary");
+    Theme::setStyle (openBtn, "soft");
     openBtn.onClick = [this] { openFile(); };
     addAndMakeVisible (openBtn);
+
+    recordBtn.onClick = [this]
+    {
+        if (proc.isRecording()) proc.stopRecording();
+        else proc.startRecording();
+        updateRecordButton();
+        voiceView.repaint();
+    };
+    addAndMakeVisible (recordBtn);
+    updateRecordButton();
 
     Theme::setStyle (themeBtn, "ghost");
     themeBtn.onClick = [this] { proc.darkTheme = ! proc.darkTheme; applyTheme(); };
@@ -200,7 +223,7 @@ VoiceSynthEditor::VoiceSynthEditor (VoiceSynthProcessor& p)
     volLabel.setFont (Theme::fontMed (13.0f));
     addAndMakeVisible (volLabel);
 
-    voiceView.onClick = [this] { if (! proc.isBusy()) openFile(); };
+    voiceView.onClick = [this] { if (! proc.isBusy() && ! proc.isRecording()) openFile(); };
     addAndMakeVisible (voiceView);
     addAndMakeVisible (timbreView);
 
@@ -213,7 +236,7 @@ VoiceSynthEditor::VoiceSynthEditor (VoiceSynthProcessor& p)
     proc.addChangeListener (this);
     setSize (840, 600);
     applyTheme();
-    startTimerHz (8);
+    startTimerHz (15);
 }
 
 VoiceSynthEditor::~VoiceSynthEditor()
@@ -253,11 +276,27 @@ void VoiceSynthEditor::refresh()
     repaint();
 }
 
+void VoiceSynthEditor::updateRecordButton()
+{
+    const bool rec = proc.isRecording();
+    recordBtn.setButtonText (rec ? u ("Стоп") : u ("Записать голос"));
+    Theme::setIcon (recordBtn, rec ? "stop" : "play");
+    Theme::setStyle (recordBtn, "primary");
+    recordBtn.setTooltip (u ("Пишет с канала микшера, где стоит эффект Voice Synth Mic"));
+    recordBtn.repaint();
+}
+
 void VoiceSynthEditor::timerCallback()
 {
+    const bool rec = proc.isRecording();
+    if (rec && proc.recordedSeconds() >= 20.0) proc.stopRecording();
     const bool b = proc.isBusy();
-    if (b || b != wasBusy) { voiceView.repaint(); repaint (cardVoice); }
+    const bool m = proc.micConnected();
+    if (rec != wasRec) updateRecordButton();
+    if (b || rec || b != wasBusy || rec != wasRec || m != micOk) { voiceView.repaint(); repaint (cardVoice); }
     wasBusy = b;
+    wasRec = rec;
+    micOk = m;
 }
 
 void VoiceSynthEditor::openFile()
@@ -294,12 +333,22 @@ void VoiceSynthEditor::paint (juce::Graphics& g)
     g.drawText ("Voice Synth", 24, 16, 300, 26, juce::Justification::centredLeft);
     g.setColour (Theme::dim);
     g.setFont (Theme::font (13.0f));
-    g.drawText (u ("Напой звук — играй им с MIDI-клавиатуры · v0.1"), 24, 40, 420, 18, juce::Justification::centredLeft);
+    g.drawText (u ("Напой звук — играй им с MIDI-клавиатуры · v0.1.1"), 24, 40, 420, 18, juce::Justification::centredLeft);
 
     for (auto c : { cardType, cardVoice, cardSound }) Theme::drawCard (g, c.toFloat());
     sectionTitle (g, cardType, u ("1. Что напето"));
-    sectionTitle (g, cardVoice, u ("2. Голос") + (proc.getSourceName().isNotEmpty() ? u (" · ") + proc.getSourceName() : juce::String()));
+    sectionTitle (g, cardVoice.withWidth (260), u ("2. Голос"));
     sectionTitle (g, cardSound, u ("3. Звук"));
+
+    // индикатор микрофона
+    {
+        const int x = recordBtn.getX() - 190;
+        g.setColour (micOk ? Theme::addCol : Theme::faint);
+        g.fillEllipse ((float) x, (float) cardVoice.getY() + 15.0f, 8.0f, 8.0f);
+        g.setColour (micOk ? Theme::text : Theme::dim);
+        g.setFont (Theme::font (12.5f));
+        g.drawText (micOk ? u ("Микрофон подключён") : u ("Нет Voice Synth Mic в микшере"), x + 14, cardVoice.getY() + 9, 176, 20, juce::Justification::centredLeft);
+    }
 
     // строка статуса под осциллограммой
     g.setColour (proc.isBusy() ? Theme::accent : Theme::text);
@@ -332,7 +381,8 @@ void VoiceSynthEditor::resized()
         const int bw = (r.getWidth() - gap * (n - 1)) / n;
         for (int i = 0; i < n; ++i) typeButtons[i]->setBounds (r.getX() + i * (bw + gap), r.getY(), bw, r.getHeight());
     }
-    openBtn.setBounds (cardVoice.getRight() - 16 - 150, cardVoice.getY() + 6, 150, 26);
+    openBtn.setBounds (cardVoice.getRight() - 16 - 140, cardVoice.getY() + 6, 140, 26);
+    recordBtn.setBounds (openBtn.getX() - 8 - 160, cardVoice.getY() + 6, 160, 26);
     voiceView.setBounds (cardVoice.getX() + 16, cardVoice.getY() + 38, cardVoice.getWidth() - 32, cardVoice.getHeight() - 38 - 34);
 
     auto right = juce::Rectangle<int> (cardSound.getRight() - 16 - 230, cardSound.getY() + 34, 230, cardSound.getHeight() - 44);
