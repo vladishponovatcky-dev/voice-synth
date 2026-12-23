@@ -310,7 +310,7 @@ float VoiceSynthProcessor::micLevel() const { return link.header != nullptr ? li
 double VoiceSynthProcessor::recordedSeconds() const
 {
     if (link.header == nullptr) return 0.0;
-    return (double) link.header->count.load() / juce::jmax (8000.0, link.header->sampleRate.load());
+    return (double) link.available() / link.rate();
 }
 
 bool VoiceSynthProcessor::micConnected()
@@ -327,8 +327,8 @@ void VoiceSynthProcessor::stopRecording()
 {
     if (! isRecording()) return;
     link.header->armed.store (0);
-    const double sr = link.header->sampleRate.load();
-    const auto cnt = (size_t) juce::jlimit<juce::int64> (0, vlink::kCapacity, link.header->count.load());
+    const double sr = link.rate();
+    const auto cnt = (size_t) link.available();
     std::vector<float> x (link.data, link.data + cnt);
     // обрезать тишину по краям
     float pk = 0.0f;
@@ -482,7 +482,9 @@ void VoiceSynthProcessor::setStateInformation (const void* data, int size)
             juce::MemoryInputStream mis (packed, false);
             juce::GZIPDecompressorInputStream gz (mis);
             std::vector<float> s;
-            while (! gz.isExhausted())
+            // запись не бывает длиннее 20 секунд: маленький архив не сможет развернуться на всю память
+            const size_t most = (size_t) (kMaxSeconds * 192000.0);
+            while (! gz.isExhausted() && s.size() < most)
             {
                 const auto v = gz.readShort();
                 s.push_back ((float) v / 32767.0f);
@@ -492,7 +494,7 @@ void VoiceSynthProcessor::setStateInformation (const void* data, int size)
                 {
                     const juce::ScopedLock l (dataLock);
                     source = std::move (s);
-                    sourceRate = x->getDoubleAttribute ("rate", 44100.0);
+                    sourceRate = juce::jlimit (8000.0, 192000.0, x->getDoubleAttribute ("rate", 44100.0));
                     sourceName = x->getStringAttribute ("name");
                 }
                 startAnalysis();

@@ -68,6 +68,16 @@ public:
         }
         return true;
     }
+    // сколько сэмплов можно брать из буфера: файл общий, число в нём может оказаться любым
+    juce::int64 available() const
+    {
+        return header != nullptr ? juce::jlimit<juce::int64> (0, kCapacity, header->count.load()) : 0;
+    }
+    double rate() const
+    {
+        const double r = header != nullptr ? header->sampleRate.load() : 0.0;
+        return r >= 8000.0 && r <= 768000.0 ? r : 44100.0;
+    }
     Header* header = nullptr;
     float* data = nullptr;
 

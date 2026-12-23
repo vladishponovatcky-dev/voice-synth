@@ -39,7 +39,7 @@ public:
         for (int c = 0; c < ch; ++c) pk = juce::jmax (pk, buffer.getMagnitude (c, 0, n));
         h->level.store (juce::jmax (pk, h->level.load() * 0.85f));
         if (h->armed.load() == 0 || ch == 0) return;
-        const juce::int64 c0 = h->count.load();
+        const juce::int64 c0 = link.available();
         if (c0 == 0)
         {
             h->sampleRate.store (rate);

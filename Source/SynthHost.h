@@ -18,6 +18,9 @@ public:
     juce::String currentFile() const { return scanningName; }
     void startScan (std::function<void()> onDone);
     juce::KnownPluginList& known() { return list; }
+    // Проект мог прислать кто угодно, а синт — это программа: какой файл в проекте записан, тот и запустится.
+    // Поэтому разрешаем только синты, найденные на этом компьютере, и системную папку VST3.
+    bool findInstalled (const juce::PluginDescription& wanted, juce::PluginDescription& found) const;
 
     ~SynthLibrary() override;
 private:
@@ -66,6 +69,7 @@ private:
     std::atomic<bool> active { false };
     double sr = 44100.0; int bs = 512;
     juce::String name;
+    std::unique_ptr<juce::XmlElement> waiting;   // синт из проекта, который не удалось загрузить: его настройки не теряем
     juce::PluginDescription desc;      // как синт был найден (для сохранения в проекте)
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
     void install (std::unique_ptr<juce::AudioPluginInstance> p, const juce::MemoryBlock* state, const juce::PluginDescription* d = nullptr);

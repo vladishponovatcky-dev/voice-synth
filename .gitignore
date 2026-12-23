@@ -1,1 +1,7 @@
 build/
+
+.env
+.env.*
+*.pem
+*.p12
+*.pfx

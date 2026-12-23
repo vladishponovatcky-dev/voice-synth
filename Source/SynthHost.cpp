@@ -34,6 +34,29 @@ juce::File SynthLibrary::listFile() const
                .getChildFile ("Voice Synth").getChildFile ("synths.xml");
 }
 
+bool SynthLibrary::findInstalled (const juce::PluginDescription& wanted, juce::PluginDescription& found) const
+{
+    const auto types = list.getTypes();
+    for (auto& t : types)
+        if (t.isDuplicateOf (wanted)) { found = t; return true; }
+    // тот же синт, но установлен в другую папку
+    for (auto& t : types)
+        if (t.pluginFormatName == wanted.pluginFormatName && t.name == wanted.name && t.manufacturerName == wanted.manufacturerName
+            && ((t.uniqueId != 0 && t.uniqueId == wanted.uniqueId) || (t.deprecatedUid != 0 && t.deprecatedUid == wanted.deprecatedUid)))
+        { found = t; return true; }
+    const auto path = wanted.fileOrIdentifier;
+    if (! juce::File::isAbsolutePath (path) || path.contains ("..")) return false;
+    const juce::File file (path);
+    for (auto* f : fm.getFormats())
+        if (f->getName() == wanted.pluginFormatName)
+        {
+            const auto folders = f->getDefaultLocationsToSearch();
+            for (int i = 0; i < folders.getNumPaths(); ++i)
+                if (file.exists() && file.isAChildOf (folders[i])) { found = wanted; return true; }
+        }
+    return false;
+}
+
 juce::File SynthLibrary::pedalFile() const { return listFile().getSiblingFile ("scan_in_progress.txt"); }
 
 void SynthLibrary::save()
@@ -159,6 +182,7 @@ void SynthSlot::install (std::unique_ptr<juce::AudioPluginInstance> p, const juc
         inst = std::move (p);
         if (inst != nullptr)
         {
+            waiting.reset();
             tmp.setSize (juce::jmax (2, inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels()), juce::jmax (bs * 2, 4096));
             name = inst->getName();
             active = true;
@@ -198,13 +222,17 @@ void SynthSlot::getState (juce::MemoryBlock& mb)
 void SynthSlot::unload()
 {
     if (beforeUnload) beforeUnload();
+    {
+        const juce::ScopedLock sl (lock);
+        waiting.reset();
+    }
     install (nullptr, nullptr);
 }
 
 std::unique_ptr<juce::XmlElement> SynthSlot::saveState (const juce::String& tag)
 {
     const juce::ScopedLock sl (lock);
-    if (inst == nullptr) return {};
+    if (inst == nullptr) return waiting != nullptr ? std::make_unique<juce::XmlElement> (*waiting) : nullptr;
     auto e = std::make_unique<juce::XmlElement> (tag);
     e->addChildElement ((desc.fileOrIdentifier.isNotEmpty() ? desc : inst->getPluginDescription()).createXml().release());
     juce::MemoryBlock mb;
@@ -220,14 +248,27 @@ void SynthSlot::restoreState (const juce::XmlElement& e)
     if (dx == nullptr || ! d.loadFromXml (*dx)) return;
     auto state = std::make_shared<juce::MemoryBlock>();
     state->fromBase64Encoding (e.getStringAttribute ("state"));
+    {
+        // пока синт не загрузился (или если его нет на компьютере), его настройки остаются в проекте
+        const juce::ScopedLock sl (lock);
+        waiting = std::make_unique<juce::XmlElement> (e);
+    }
     std::weak_ptr<bool> w = alive;
     auto doLoad = [this, w, d, state]
     {
         if (w.expired()) return;
         if (beforeUnload) beforeUnload();
+        juce::PluginDescription local;
+        const bool allowed = SynthLibrary::get().findInstalled (d, local);
         juce::String err;
-        auto p = SynthLibrary::get().formats().createPluginInstance (d, sr, bs, err);
-        install (std::move (p), state.get(), &d);
+        std::unique_ptr<juce::AudioPluginInstance> p;
+        if (allowed) p = SynthLibrary::get().formats().createPluginInstance (local, sr, bs, err);
+        install (std::move (p), state.get(), &local);
+        if (! allowed && juce::File::isAbsolutePath (d.fileOrIdentifier))
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, juce::String::fromUTF8 ("Синт из проекта не запущен"),
+                juce::String::fromUTF8 ("Проект просит запустить «") + d.name.substring (0, 80) + juce::String::fromUTF8 ("» из файла\n") + d.fileOrIdentifier.substring (0, 200)
+                + juce::String::fromUTF8 ("\n\nСреди синтов, найденных на этом компьютере, его нет. Если это твой синт, нажми «Найти установленные синты» "
+                                          "и открой проект ещё раз. Настройки синта в проекте сохранены."));
     };
     if (juce::MessageManager::getInstance()->isThisTheMessageThread()) doLoad();
     else juce::MessageManager::callAsync (doLoad);
